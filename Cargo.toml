@@ -13,3 +13,11 @@ publish = false
 [workspace.dependencies]
 generator = { path = "crates/generator" }
 kernel-brepkit = { path = "crates/kernel-brepkit" }
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false

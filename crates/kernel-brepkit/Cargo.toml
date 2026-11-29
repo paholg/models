@@ -6,4 +6,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+brepkit-heal = "4.11.61"
+brepkit-io = "4.11.61"
+brepkit-math = "4.11.61"
+brepkit-operations = "4.11.61"
+brepkit-topology = "4.11.61"
 generator.workspace = true
+glam = "0.34.3"

@@ -1,0 +1,112 @@
+//! A solid's edges, as projects pick them.
+
+use std::collections::HashMap;
+
+use brepkit_math::vec::{Point3, Vec3};
+use brepkit_operations::measure::edge_length;
+use brepkit_topology::edge::EdgeCurve;
+use brepkit_topology::explorer::{solid_edges, solid_faces};
+use brepkit_topology::face::FaceSurface;
+use brepkit_topology::{FaceId, SolidId, Topology};
+use generator::{Edge, EdgeId, EdgeKind};
+use glam::DVec3;
+
+/// Faces whose normals are this near parallel meet smoothly: the sine of
+/// about a tenth of a degree.
+const SMOOTH: f64 = 2e-3;
+
+/// A face's use of an edge: whether its wire runs the edge's own way.
+type Use = (FaceId, bool);
+
+pub fn of(topo: &Topology, solid: SolidId) -> Result<Vec<Edge>, String> {
+    let mut uses: HashMap<usize, Vec<Use>> = HashMap::new();
+    for face in solid_faces(topo, solid).map_err(|e| e.to_string())? {
+        let data = topo.face(face).map_err(|e| e.to_string())?;
+        for &wire in std::iter::once(&data.outer_wire()).chain(data.inner_wires()) {
+            for edge in topo.wire(wire).map_err(|e| e.to_string())?.edges() {
+                let used = (face, edge.is_forward());
+                uses.entry(edge.edge().index()).or_default().push(used);
+            }
+        }
+    }
+    let mut edges = Vec::new();
+    for id in solid_edges(topo, solid).map_err(|e| e.to_string())? {
+        let edge = topo.edge(id).map_err(|e| e.to_string())?;
+        let start = topo.vertex(edge.start()).map_err(|e| e.to_string())?;
+        let end = topo.vertex(edge.end()).map_err(|e| e.to_string())?;
+        let (start, end) = (start.point(), end.point());
+        let curve = edge.curve();
+        let kind = match curve {
+            EdgeCurve::Circle(_) => EdgeKind::Arc,
+            _ if curve.is_straight_between(start, end, 1e-9) => EdgeKind::Line,
+            _ => EdgeKind::Other,
+        };
+        // Halfway along, and which way it runs there.
+        let (from, to) = curve.domain_with_endpoints(start, end);
+        let middle = f64::midpoint(from, to);
+        let at = curve.evaluate_with_endpoints(middle, start, end);
+        let mut along = curve.tangent_with_endpoints(middle, start, end);
+        if to < from {
+            along = -along;
+        }
+        let convex = match uses.get(&id.index()).map(Vec::as_slice) {
+            Some(&[a, b]) => convex(topo, at, along, a, b)?,
+            _ => return Err(format!("edge {} isn't between two faces", id.index())),
+        };
+        edges.push(Edge {
+            id: EdgeId(id.index() as u64),
+            kind,
+            ends: [start, end].map(|p| DVec3::new(p.x(), p.y(), p.z())),
+            length: edge_length(topo, id).map_err(|e| e.to_string())?,
+            convex,
+        });
+    }
+    Ok(edges)
+}
+
+/// A face's normal at a point of it, out of the solid, and whether that's
+/// its surface's own.
+fn outward(topo: &Topology, face: FaceId, at: Point3) -> Result<(Vec3, bool), String> {
+    let face = topo.face(face).map_err(|e| e.to_string())?;
+    let surface = face.surface();
+    let normal = match surface {
+        FaceSurface::Plane { normal, .. } => *normal,
+        _ => {
+            let (u, v) = surface
+                .project_point(at)
+                .ok_or("an edge's point isn't found on its face")?;
+            surface.normal(u, v)
+        }
+    };
+    let own = !face.is_reversed();
+    Ok((if own { normal } else { -normal }, own))
+}
+
+/// Whether two faces meet in a ridge at a point of the edge between them,
+/// which runs `along` there. A face's wire keeps the face on its left, seen
+/// from where its surface's own normal points: so the first face lies to one
+/// side of the edge, and it's a ridge if the second's normal leans away from
+/// there. Both faces are asked, and must agree.
+fn convex(
+    topo: &Topology,
+    at: Point3,
+    along: Vec3,
+    a: Use,
+    b: Use,
+) -> Result<Option<bool>, String> {
+    let (normal_a, own_a) = outward(topo, a.0, at)?;
+    let (normal_b, own_b) = outward(topo, b.0, at)?;
+    if normal_a.cross(normal_b).length() < SMOOTH {
+        return Ok(None);
+    }
+    let ridge = |(_, forward): Use, normal: Vec3, own: bool, other: Vec3| {
+        let runs = if forward == own { along } else { -along };
+        normal.cross(runs).dot(other) < 0.0
+    };
+    let by_a = ridge(a, normal_a, own_a, normal_b);
+    let by_b = ridge(b, normal_b, own_b, normal_a);
+    if by_a != by_b {
+        return Err("an edge's faces don't agree on which way it bends".into());
+    }
+    Ok(Some(by_a))
+}
