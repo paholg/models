@@ -1,0 +1,103 @@
+//! What `generator` asks of a B-rep kernel. It depends on none: a front-end
+//! hands it one, `kernel-brepkit`'s say.
+//!
+//! One kernel holds one design's solids, each by an id that only it can
+//! read. Projects don't call it: they use [`crate::Solid`], which does.
+
+use glam::DVec3;
+
+use crate::{Placed, Placement};
+
+/// A solid in the kernel that made it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SolidId(pub u64);
+
+/// An edge of one solid: of no use once that solid is cut, fused or eased
+/// into another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct EdgeId(pub u64);
+
+/// The kernel couldn't, or made something that isn't a solid.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[error("{doing}: {why}")]
+pub struct Failed {
+    /// What was asked of it: `chamfer`.
+    pub doing: &'static str,
+    pub why: String,
+}
+
+/// An edge, as a project picks edges by.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Edge {
+    pub id: EdgeId,
+    pub kind: EdgeKind,
+    pub ends: [DVec3; 2],
+    pub length: f64,
+    /// Whether its faces meet in a ridge, not a valley; none where they meet
+    /// smoothly.
+    pub convex: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EdgeKind {
+    Line,
+    Arc,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Measure {
+    pub volume: f64,
+    /// Its bounding box's corners.
+    pub bounds: [DVec3; 2],
+}
+
+/// Triangles, three indices each, counter-clockwise from outside.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Mesh {
+    pub points: Vec<DVec3>,
+    pub triangles: Vec<[u32; 3]>,
+}
+
+/// A B-rep kernel. Each operation leaves the solids it's given as they were,
+/// and returns a new one that is valid and exact, or fails: one that would
+/// hand back an approximation says so instead.
+pub trait Kernel {
+    /// A profile, extruded `depth` along its plane's normal.
+    fn extrude(&mut self, profile: &Placed, depth: f64) -> Result<SolidId, Failed>;
+
+    /// Through outlines of as many points each, joined point to point by flat
+    /// faces.
+    fn loft(&mut self, sections: &[Placed]) -> Result<SolidId, Failed>;
+
+    /// One solid of several.
+    fn fuse(&mut self, solids: &[SolidId]) -> Result<SolidId, Failed>;
+
+    /// The first, less the rest.
+    fn cut(&mut self, solid: SolidId, tools: &[SolidId]) -> Result<SolidId, Failed>;
+
+    /// What two share.
+    fn common(&mut self, a: SolidId, b: SolidId) -> Result<SolidId, Failed>;
+
+    fn chamfer(
+        &mut self,
+        solid: SolidId,
+        edges: &[EdgeId],
+        distance: f64,
+    ) -> Result<SolidId, Failed>;
+
+    fn fillet(&mut self, solid: SolidId, edges: &[EdgeId], radius: f64) -> Result<SolidId, Failed>;
+
+    /// A copy, placed.
+    fn placed(&mut self, solid: SolidId, by: &Placement) -> Result<SolidId, Failed>;
+
+    fn edges(&self, solid: SolidId) -> Result<Vec<Edge>, Failed>;
+
+    fn measure(&self, solid: SolidId) -> Result<Measure, Failed>;
+
+    /// Closed, and within `tolerance` of the solid.
+    fn mesh(&self, solid: SolidId, tolerance: f64) -> Result<Mesh, Failed>;
+
+    /// A STEP file of these solids.
+    fn step(&self, solids: &[SolidId]) -> Result<Vec<u8>, Failed>;
+}

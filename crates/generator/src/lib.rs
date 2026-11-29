@@ -1,2 +1,31 @@
-//! Generates and audits models. Knows nothing of any printer or setup: that's
-//! its front-ends'.
+//! Generates and audits models. Knows nothing of any printer or setup: those
+//! are its front-ends', which hand it a [`Printer`] and a [`Kernel`].
+//!
+//! A [`Project`] turns parameters into a [`Design`]: the objects to print and
+//! the views to look at, each drawn only when it's wanted. [`generate`] draws
+//! them, and returns what it made as bytes.
+
+mod audit;
+mod design;
+mod generate;
+mod kernel;
+mod place;
+mod printer;
+mod profile;
+mod project;
+mod settings;
+mod solid;
+
+pub use audit::{Skip, Spot};
+pub use design::{ArrangeFn, Design, DrawFn, Object, Piece, View};
+pub use generate::{Error, File, Generated, Outputs, Progress, Request, generate};
+pub use kernel::{Edge, EdgeId, EdgeKind, Failed, Kernel, Measure, Mesh, SolidId};
+pub use place::{Placement, Plane};
+pub use printer::Printer;
+pub use profile::{Outline, Placed, Profile, Region, Segment};
+pub use project::{Invalid, Project, Typed};
+pub use settings::{OrcaSettings, SurfacePattern, Tuning, WallGenerator};
+pub use solid::{Draw, Solid};
+
+/// Every project there is, for a front-end to list and pick from.
+pub static PROJECTS: &[&dyn Project] = &[];

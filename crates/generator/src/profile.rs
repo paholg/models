@@ -1,0 +1,84 @@
+//! Shapes in 2D, to extrude: plain data, which no kernel has seen.
+
+use glam::DVec2;
+
+use crate::Plane;
+
+/// Regions of a plane, none overlapping another.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Profile {
+    pub regions: Vec<Region>,
+}
+
+/// An outline, less its holes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Region {
+    pub outline: Outline,
+    pub holes: Vec<Outline>,
+}
+
+/// A closed curve: from `start`, through each segment, and back.
+/// Counter-clockwise, as are a region's holes: which is which is the
+/// region's to say.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outline {
+    pub start: DVec2,
+    pub segments: Vec<Segment>,
+}
+
+/// From where the last one ended. Lines and arcs stay what they are through
+/// 2D operations; the Béziers, which text and SVG bring, are made arcs of by
+/// the first one that touches them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Segment {
+    Line {
+        to: DVec2,
+    },
+    Arc {
+        to: DVec2,
+        center: DVec2,
+        clockwise: bool,
+    },
+    Quadratic {
+        control: DVec2,
+        to: DVec2,
+    },
+    Cubic {
+        control: [DVec2; 2],
+        to: DVec2,
+    },
+}
+
+/// A profile on a plane: what a kernel extrudes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placed {
+    pub profile: Profile,
+    pub plane: Plane,
+}
+
+impl Profile {
+    /// Straight sides through these points, counter-clockwise.
+    pub fn polygon(points: &[DVec2]) -> Self {
+        let outline = Outline {
+            start: points[0],
+            segments: points[1..]
+                .iter()
+                .chain(&points[..1])
+                .map(|&to| Segment::Line { to })
+                .collect(),
+        };
+        Self {
+            regions: vec![Region {
+                outline,
+                holes: Vec::new(),
+            }],
+        }
+    }
+
+    pub fn on(self, plane: Plane) -> Placed {
+        Placed {
+            profile: self,
+            plane,
+        }
+    }
+}

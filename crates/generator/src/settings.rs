@@ -1,0 +1,43 @@
+//! What a project asks of the slicer.
+//!
+//! [`OrcaSettings`] are what the model needs to come out right, whatever
+//! prints it: `generate` applies them. A [`Tuning`] is what one setup wants
+//! on top, which is only passed on, for a front-end to show.
+
+use bon::Builder;
+
+/// Settings the model needs. Each is unset unless a project sets it, with a
+/// comment saying why; fields are added as projects need them.
+#[derive(Builder, Debug, Clone, Default, PartialEq)]
+pub struct OrcaSettings {
+    pub layer_height: Option<f64>,
+    pub initial_layer_print_height: Option<f64>,
+    pub bottom_surface_pattern: Option<SurfacePattern>,
+    pub top_surface_pattern: Option<SurfacePattern>,
+    pub wall_generator: Option<WallGenerator>,
+    /// Heights to pause at, to put something in.
+    #[builder(default)]
+    pub pauses: Vec<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SurfacePattern {
+    Concentric,
+    Monotonic,
+    MonotonicLine,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WallGenerator {
+    Classic,
+    Arachne,
+}
+
+/// A setting one setup wants, which nothing here applies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tuning {
+    /// As its slicer calls it.
+    pub name: String,
+    pub value: String,
+    pub why: String,
+}
