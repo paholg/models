@@ -4,6 +4,12 @@ use glam::DVec2;
 
 use crate::Plane;
 
+mod fit;
+mod ops;
+mod region;
+#[cfg(test)]
+mod tests;
+
 /// Regions of a plane, none overlapping another.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Profile {

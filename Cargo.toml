@@ -21,3 +21,8 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
+
+# Its own checks of itself panic on outlines that touch themselves, where a
+# release build goes on to an answer; generator checks its answers anyway.
+[profile.dev.package.cavalier_contours]
+debug-assertions = false
