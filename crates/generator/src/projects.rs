@@ -5,3 +5,4 @@ pub mod card_box_fits;
 pub mod fox_in_the_forest_box;
 pub mod jenga_box;
 pub mod magic_octagon;
+pub mod magic_octagon_rotating;

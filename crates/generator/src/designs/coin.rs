@@ -95,7 +95,7 @@ const RELIEF: f64 = 0.2;
 pub const HALF_COLORS: [&str; 2] = ["gold", "#5c6470"];
 /// Each half's group in a CAD program, with its arrow: named for its color,
 /// or, on a coin of one color, its side.
-const HALVES: [&str; 2] = ["gold", "black"];
+pub const HALVES: [&str; 2] = ["gold", "black"];
 const SIDES: [&str; 2] = ["front", "back"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,7 +167,7 @@ fn opened(shape: &Profile, r: f64) -> Result<Profile, Failed> {
 }
 
 /// A face, drawn up from z0.
-fn up(draw: &Draw, shape: &Profile, z0: f64, height: f64) -> Result<Solid, Failed> {
+pub fn up(draw: &Draw, shape: &Profile, z0: f64, height: f64) -> Result<Solid, Failed> {
     let plane = Plane {
         origin: z0 * DVec3::Z,
         ..Plane::XY

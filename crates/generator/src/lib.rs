@@ -43,4 +43,5 @@ pub static PROJECTS: &[&dyn Project] = &[
     &projects::magic_octagon::Coins,
     &projects::magic_octagon::Thirds,
     &projects::magic_octagon::Gold,
+    &projects::magic_octagon_rotating::Project,
 ];
