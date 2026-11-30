@@ -160,7 +160,8 @@ impl Skip {
 }
 
 /// A piece that's several solids apart, found at the smallest of them: by
-/// its mesh, whose triangles are of one solid if they share corners.
+/// its mesh, whose triangles are of one solid if they share corners. Not
+/// its hollows, a magnet's sealed pocket say.
 fn apart(name: &str, mesh: &Mesh) -> Option<Finding> {
     let mut of: Vec<usize> = (0..mesh.points.len()).collect();
     fn root(of: &mut [usize], mut i: usize) -> usize {
@@ -182,6 +183,14 @@ fn apart(name: &str, mesh: &Mesh) -> Option<Finding> {
             None => lumps.push((lump, vec![point])),
         }
     }
+    // A hollow sealed in a solid is none of its own: its triangles face
+    // in, so what they enclose comes to less than nothing.
+    let mut holds = vec![0.0; mesh.points.len()];
+    for corners in &mesh.triangles {
+        let [a, b, c] = corners.map(|i| mesh.points[i as usize]);
+        holds[root(&mut of, corners[0] as usize)] += a.dot(b.cross(c));
+    }
+    lumps.retain(|&(lump, _)| holds[lump] > 0.0);
     if lumps.len() < 2 {
         return None;
     }

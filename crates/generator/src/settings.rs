@@ -20,10 +20,16 @@ pub struct OrcaSettings {
     pub solid_infill_direction: Option<f64>,
     /// The same, of the bottom layer alone.
     pub bottom_layer_direction: Option<f64>,
+    /// And of the top one.
+    pub top_layer_direction: Option<f64>,
     /// Whether those lines turn with a part, when it's turned on the bed.
     pub align_infill_direction_to_model: Option<bool>,
     /// Whether to travel across infill without retracting.
     pub reduce_infill_retraction: Option<bool>,
+    /// How wide the outside wall's line is, in mm.
+    pub outer_wall_line_width: Option<f64>,
+    /// How far the first layer is taken in, in mm.
+    pub elefant_foot_compensation: Option<f64>,
     /// Heights to pause at, to put something in.
     #[builder(default)]
     pub pauses: Vec<f64>,

@@ -103,6 +103,12 @@ impl Typed for Blocks {
                 Ok(vec![both])
             }
         };
+        // A block with a hollow sealed in it.
+        let hollow = move |draw: &Draw| {
+            let inside = block(draw, DVec3::new(4.0, 4.0, 2.0))?
+                .placed(&Placement::moved(DVec3::new(8.0, 3.0, 1.5)))?;
+            Ok(vec![piece(block(draw, size)?.cut(&inside)?, DVec3::ZERO)])
+        };
         // A block on a narrower one, whose rim overhangs, but for where a
         // peg stands under it; a post half a millimeter off its end; and a
         // pin in the middle of it. Each printed where it sits.
@@ -138,6 +144,7 @@ impl Typed for Blocks {
                     Box::new(two(false)),
                 ),
                 object("pair", Vec::new(), Box::new(two(true))),
+                object("hollow", Vec::new(), Box::new(hollow)),
                 object("tee", vec![Skip::anywhere("not looked at")], Box::new(tee)),
                 object("sharp", Vec::new(), Box::new(sharp)),
                 object("eased", Vec::new(), Box::new(eased)),
@@ -249,6 +256,9 @@ fn a_piece_in_two_is_found_whatever_is_passed_over_unless_its_meant() {
     );
     // Meant, it's two blocks' sharp edges and no more.
     assert_eq!(sharp("pair"), (24, 0));
+    // A hollow in a block is no solid of its own: the block's edges, as
+    // those in it are no ridges.
+    assert_eq!(sharp("hollow"), (12, 0));
 }
 
 #[test]

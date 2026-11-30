@@ -134,6 +134,11 @@ impl OrcaSettings {
             self.bottom_layer_direction.map(number),
         );
         set(
+            "top_layer_direction",
+            Level::Part,
+            self.top_layer_direction.map(number),
+        );
+        set(
             "align_infill_direction_to_model",
             Level::Part,
             self.align_infill_direction_to_model.map(on),
@@ -142,6 +147,16 @@ impl OrcaSettings {
             "reduce_infill_retraction",
             Level::Project,
             self.reduce_infill_retraction.map(on),
+        );
+        set(
+            "outer_wall_line_width",
+            Level::Part,
+            self.outer_wall_line_width.map(number),
+        );
+        set(
+            "elefant_foot_compensation",
+            Level::Object,
+            self.elefant_foot_compensation.map(number),
         );
         all
     }
@@ -542,8 +557,11 @@ mod tests {
             .wall_generator(WallGenerator::Arachne)
             .solid_infill_direction(122.0054)
             .bottom_layer_direction(90.0)
+            .top_layer_direction(45.0)
             .align_infill_direction_to_model(true)
             .reduce_infill_retraction(false)
+            .outer_wall_line_width(0.45)
+            .elefant_foot_compensation(0.15)
             .build()
             .listed();
         // One for each field but the pauses: a new one is to be listed, and
@@ -556,11 +574,14 @@ mod tests {
             wall_generator: _,
             solid_infill_direction: _,
             bottom_layer_direction: _,
+            top_layer_direction: _,
             align_infill_direction_to_model: _,
             reduce_infill_retraction: _,
+            outer_wall_line_width: _,
+            elefant_foot_compensation: _,
             pauses: _,
         } = OrcaSettings::default();
-        assert_eq!(all.len(), 9);
+        assert_eq!(all.len(), 12);
         all
     }
 
@@ -575,8 +596,11 @@ mod tests {
             ("wall_generator", "arachne"),
             ("solid_infill_direction", "122.0054"),
             ("bottom_layer_direction", "90"),
+            ("top_layer_direction", "45"),
             ("align_infill_direction_to_model", "1"),
             ("reduce_infill_retraction", "0"),
+            ("outer_wall_line_width", "0.45"),
+            ("elefant_foot_compensation", "0.15"),
         ];
         let expect: Vec<(&str, String)> = expect.map(|(k, v)| (k, v.to_string())).to_vec();
         assert_eq!(values, expect);
