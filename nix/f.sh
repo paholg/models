@@ -1,7 +1,23 @@
 # Pick a design with fzf, then act on it with single keys. A design is a
-# build123d project (a .py file among them), which becomes Orca projects, or a
-# script in gcode/, which writes G-code.
+# project of crates/generator's, which becomes Orca projects, or a script in
+# gcode/, which writes G-code.
 cd "$(git rev-parse --show-toplevel)" || exit
+
+# The projects' command line, crates/cli: asked for JSON throughout.
+MODELS="${CARGO_TARGET_DIR:-target}/release/models"
+
+# Build it, if its sources changed: cargo says what it's doing.
+build() {
+  cargo build --release --package cli
+}
+
+# Print the files it was last built from, a line each: cargo lists them
+# beside it, the SVGs and such that it includes too.
+sources() {
+  [[ -e $MODELS.d ]] || return 0
+  # As paths with no .. in them: an included file's is from its includer.
+  tr ' ' '\n' <"$MODELS.d" | tail --lines +2 | xargs realpath --no-symlinks
+}
 
 # Moonraker and Fluidd on the printer.
 PRINTER="${PRINTER:-10.0.0.15}"
@@ -34,34 +50,42 @@ git_marks() {
   done < <(git status --porcelain -z --untracked-files=all)
 }
 
-# Pick a design into $file and its $kind (cad or gcode), starting from the query $1.
+# Pick a design into $file and its $kind: a project's name (cad), or a
+# script's path (gcode). Starts from the query $1.
 pick() {
-  local files rows list path row mark longest width cols margin
-  files="$({
-    # A project is told from any other script by what it imports.
-    fd --extension py --exclude python --exclude gcode \
-      --exec-batch grep --files-with-matches '^from build\.cad import' |
-      sed 's|^\./||' || true
-    fd --extension py . gcode
-  } | sort)"
-  # Show path components as aligned columns, without the suffix;
-  # the real path rides along in a hidden first field.
-  rows="$(echo "$files" | sed -E 's/\.py$//' | column -t -s/ -o '  ')"
-  # Each file's git status goes in a last column.
-  git_marks
-  width="$(echo "$rows" | wc -L)"
-  longest=0
+  local projects scripts rows list path row mark name about named
+  local longest wide width cols margin
+  projects="$("$MODELS" list --output json |
+    jq --raw-output '.[] | [.name, .description] | @tsv')"
+  named="$(cut -f1 <<<"$projects" | wc -L)"
+  width=0
   list=""
+  # A project's description goes beside it, dimmed; its name rides along in
+  # a hidden first field, as a script's path does.
+  while IFS=$'\t' read -r name about; do
+    row="$(printf '%-*s  %s' "$named" "$name" "$about")"
+    width="$((${#row} > width ? ${#row} : width))"
+    row="$(printf '%-*s  \033[2m%s\033[0m' "$named" "$name" "$about")"
+    list+="$name"$'\t'"$row"$'\n'
+  done <<<"$projects"
+  scripts="$(fd --extension py . gcode | sort)"
+  # Show path components as aligned columns, without the suffix.
+  rows="$(sed -E 's/\.py$//' <<<"$scripts" | column -t -s/ -o '  ')"
+  # Each script's git status goes in a last column.
+  git_marks
+  wide="$(wc -L <<<"$rows")"
+  longest=0
   while IFS=$'\t' read -r path row; do
     mark="${marks[$path]-}"
     if [[ -n $mark ]]; then
-      row="$(printf '%-*s  \033[1;31m%s\033[0m' "$width" "$row" "$mark")"
+      row="$(printf '%-*s  \033[1;31m%s\033[0m' "$wide" "$row" "$mark")"
       longest="$((${#mark} > longest ? ${#mark} : longest))"
     fi
     list+="$path"$'\t'"$row"$'\n'
-  done < <(paste <(echo "$files") <(echo "$rows"))
+  done < <(paste <(echo "$scripts") <(echo "$rows"))
+  wide="$((wide + (longest > 0 ? longest + 2 : 0)))"
   # Only as wide as the longest row (plus fzf's gutter).
-  width="$((width + (longest > 0 ? longest + 2 : 0) + 4))"
+  width="$(((wide > width ? wide : width) + 4))"
   cols="$(stty size </dev/tty | cut -d' ' -f2)"
   margin="$((cols > width ? cols - width : 0))"
   clear
@@ -74,11 +98,18 @@ pick() {
   [[ -n $file ]] || return 1
   if [[ $file != gcode/* ]]; then
     kind=cad
+    load_design
   else
     kind=gcode
     # Scripts name their output after themselves.
     output="tmp/$(basename "$file" .py).gcode"
   fi
+}
+
+# Ask what the project $file makes, into $design: its objects and views, and
+# what it wants set by hand. Nothing, if it can't say.
+load_design() {
+  design="$("$MODELS" design "$file" --output json 2>/dev/null)" || design='{}'
 }
 
 detach() {
@@ -161,31 +192,31 @@ running() {
 # List $file's generated projects into $projects.
 find_projects() {
   shopt -s nullglob
-  projects=("gen/${file%.*}-"*.3mf)
+  projects=("gen/$file/"*.3mf)
   shopt -u nullglob
 }
 
-# Pick from what $file's last generation listed, its views and objects, into
-# $picked, a name to a line: one, or with --multi any number. Fails if nothing
-# is listed, or picked.
+# Pick from what $file makes, its views and objects, into $picked, a name to
+# a line: one, or with --multi any number. Fails if nothing is picked.
 pick_listed() {
-  local listed="gen/${file%.py}-views.tsv"
   picked=""
-  [[ -e $listed ]] || return 1
   printf '\n'
   # Each line is a kind (view or object), a name and a description; show
   # them as columns, the kind in color and the description dimmed.
   picked="$(
-    awk -F '\t' '
-      { kind[NR] = $1; name[NR] = $2; desc[NR] = $3 }
-      length($2) > width { width = length($2) }
-      END {
-        for (i = 1; i <= NR; i++) {
-          color = kind[i] == "view" ? "36" : "33"
-          printf "%s\t\033[%sm%-6s\033[0m  %-*s  \033[2m%s\033[0m\n",
-            name[i], color, kind[i], width, name[i], desc[i]
-        }
-      }' "$listed" |
+    jq --raw-output '
+      (.views // [] | .[] | ["view", .name, .description]),
+      (.objects // [] | .[] | ["object", .name, .description]) | @tsv' <<<"$design" |
+      awk -F '\t' '
+        { kind[NR] = $1; name[NR] = $2; desc[NR] = $3 }
+        length($2) > width { width = length($2) }
+        END {
+          for (i = 1; i <= NR; i++) {
+            color = kind[i] == "view" ? "36" : "33"
+            printf "%s\t\033[%sm%-6s\033[0m  %-*s  \033[2m%s\033[0m\n",
+              name[i], color, kind[i], width, name[i], desc[i]
+          }
+        }' |
       fzf --ansi --delimiter '\t' --with-nth 2 --height '~40%' \
         --reverse --select-1 "$@" |
       cut -f1
@@ -225,10 +256,10 @@ check_fresh_gcode() {
   state=fresh
 }
 
-# A model's sources are the .py, .svg and .json files beside it, which it may
-# import or read, and the shared designs in python/designs.
+# A project's sources are the command line's: any of them may change what
+# it draws.
 check_fresh_model() {
-  local oldest project src dir
+  local oldest project src
   find_projects
   if ((${#projects[@]} == 0)); then
     state=missing
@@ -240,17 +271,13 @@ check_fresh_model() {
       oldest="$project"
     fi
   done
-  dir="$(dirname "$file")"
-  shopt -s nullglob
-  for src in "$dir"/*.py "$dir"/*.svg "$dir"/*.json python/designs/*.py; do
+  while IFS= read -r src; do
     if [[ $src -nt $oldest ]]; then
-      shopt -u nullglob
       state=stale
       changed="$(basename "$src")"
       return
     fi
-  done
-  shopt -u nullglob
+  done < <(sources)
   state=fresh
 }
 
@@ -271,8 +298,7 @@ draw() {
     printf '  \033[1mG\033[0m    generate only some objects and views (tab picks more)\n'
     printf '  \033[1mo\033[0m    open a generated project in OrcaSlicer\n'
     printf '  \033[1mv\033[0m    view a generated object in FreeCAD\n'
-    printf '  \033[1md\033[0m    view what the changes since HEAD do, in FreeCAD\n'
-    below=8
+    below=7
   else
     draw_generate
     printf '  \033[1mv\033[0m    view the G-code\n'
@@ -290,15 +316,19 @@ draw() {
   fi
 }
 
-# Show what $file's last generation noted to do by hand, if anything: loudly,
-# as it's what a print goes wrong without.
+# Show what $file wants set by hand, if anything: loudly, as it's what a
+# print goes wrong without.
 draw_notes() {
-  local notes="gen/${file%.py}-notes.txt" line
-  [[ $kind == cad && -s $notes ]] || return 0
+  local notes what why
+  [[ $kind == cad ]] || return 0
+  notes="$(jq --raw-output \
+    '.tuning // [] | .[] | ["\(.name) = \(.value)", .why] | @tsv' <<<"$design")"
+  [[ -n $notes ]] || return 0
   printf '  \033[1;30;43m BY HAND, BEFORE PRINTING \033[0m\n'
-  while IFS= read -r line; do
-    printf '  \033[33m▌\033[0m \033[1m%s\033[0m\n' "$line"
-  done <"$notes"
+  while IFS=$'\t' read -r what why; do
+    printf '  \033[33m▌\033[0m \033[1m%s\033[0m\n' "$what"
+    printf '  \033[33m▌\033[0m   \033[2m%s\033[0m\n' "$why"
+  done <<<"$notes"
   printf '\n'
 }
 
@@ -314,9 +344,12 @@ draw_generate() {
 # each change. Not a signal: one that lands mid-printf fails the write
 # (EINTR), which errexit turns into a crash.
 watch() {
-  local dirs=("$(dirname "$file")" python/designs gen)
-  if [[ $kind == gcode ]]; then
-    dirs=("$(dirname "$file")" python/lib tmp)
+  local dirs=("$(dirname "$file")" python/lib tmp)
+  if [[ $kind == cad ]]; then
+    # And wherever else its sources are: the SVGs it includes, say.
+    mapfile -t dirs < <(sources | grep --invert-match "^$PWD/crates/" |
+      xargs --no-run-if-empty dirname | sort --unique)
+    dirs+=(crates gen)
   fi
   unwatch
   exec {events}< <(inotifywait --monitor --quiet --recursive \
@@ -371,10 +404,19 @@ state=""
 changed=""
 # Whether to leave what is on screen, and print the keys below it.
 keep=""
+design='{}'
 closed=()
 watcher=""
 events=""
 trap unwatch EXIT
+
+# The list of projects is the command line's: without one built, there's
+# none. With an older one, there's its.
+if ! build && [[ ! -x $MODELS ]]; then
+  exit 1
+elif ! "$MODELS" list >/dev/null; then
+  exit 1
+fi
 
 pick "$*" || exit 0
 watch
@@ -384,30 +426,35 @@ while true; do
   read_key || exit 0
   status=""
   case "$kind:$key" in
-    cad:g | gcode:g)
+    gcode:g)
       printf '\nGenerating...\n'
       # Leave the log on screen, to read.
       keep=1
-      # A build123d project by way of build.generate, as `just generate`
-      # runs it; a G-code script as itself.
-      run=("$file")
-      if [[ $kind == cad ]]; then run=(python -m build.generate "$file"); fi
-      if ! uv --project python run "${run[@]}" 2>&1; then
+      if ! uv --project python run "$file" 2>&1; then
         status="Generation failed."
       fi
       ;;
-    cad:G)
-      # Just those, leaving the rest of what's generated as it is, stale or
-      # not: the list is the last generation's.
-      if [[ ! -e gen/${file%.py}-views.tsv ]]; then
-        status="Nothing generated for $file yet; press g."
+    cad:g | cad:G)
+      # Leave the log on screen, to read.
+      keep=1
+      printf '\n'
+      if ! build; then
+        status="Build failed."
         continue
       fi
-      pick_listed --multi || continue
-      mapfile -t names <<<"$picked"
-      printf '\nGenerating %s...\n' "${names[*]}"
-      keep=1
-      if ! uv --project python run python -m build.generate "$file" "${names[@]}" 2>&1; then
+      # What it's built from may have changed, and what it makes.
+      load_design
+      watch
+      names=()
+      if [[ $key == G ]]; then
+        # Just those, leaving the rest of what's generated as it is, stale
+        # or not.
+        pick_listed --multi || continue
+        mapfile -t names <<<"$picked"
+      fi
+      printf '\nGenerating %s...\n' "${names[*]:-$file}"
+      if ! "$MODELS" generate "$file" "${names[@]}" --want step,orca \
+        --output json >/dev/null; then
         status="Generation failed."
       fi
       ;;
@@ -462,14 +509,14 @@ while true; do
       status="Opened $project in OrcaSlicer."
       ;;
     cad:v)
-      # Generating writes each object and view as a STEP file, and lists them.
-      if [[ ! -e gen/${file%.py}-views.tsv ]]; then
-        status="Nothing generated for $file yet; press g."
-        continue
-      fi
       pick_listed || continue
       object="$picked"
-      view="gen/${file%.py}-$object.step"
+      # Generating writes each object and view as a STEP file.
+      view="gen/$file/$object.step"
+      if [[ ! -e $view ]]; then
+        status="$object isn't generated yet; press g."
+        continue
+      fi
       # FreeCAD reloads what it has open when it changes (see nix/fit.FCMacro).
       if running freecad freecad "$view" nix/fit.FCMacro; then
         status="$view is already open in FreeCAD, which reloads it when it's generated."
@@ -479,25 +526,6 @@ while true; do
       fi
       if [[ $state == stale ]]; then
         status+=" It's stale; press g to bring it up to date."
-      fi
-      ;;
-    cad:d)
-      printf '\nDiffing against HEAD...\n'
-      # Leave the log on screen, to read.
-      keep=1
-      # It writes no diff if no piece differs.
-      diffed=tmp/diff/diff.step
-      if ! uv --project python run python/diff.py "$file" --no-open 2>&1; then
-        status="Diff failed."
-      elif [[ ! -e $diffed ]]; then
-        status="No piece of $file differs from HEAD."
-      else
-        if running diff freecad "$diffed" nix/fit.FCMacro; then
-          status="Diff updated in the open FreeCAD."
-        else
-          launch diff freecad "$diffed" nix/fit.FCMacro
-          status="Opened $diffed in FreeCAD."
-        fi
       fi
       ;;
     *:c)

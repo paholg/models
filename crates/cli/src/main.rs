@@ -3,6 +3,9 @@
 //!
 //!     cargo run -- generate card-box --set stack=50
 //!
+//! Each command prints for a person, or with `--output json` for a program:
+//! `nix/f.sh` is one.
+//!
 //! For completions, in bash: `source <(COMPLETE=bash models)`. They're asked
 //! of this program as they're wanted, so they know the projects.
 
@@ -14,10 +17,13 @@ use anyhow::Context;
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum, ValueHint};
 use clap_complete::engine::{ArgValueCandidates, CompletionCandidate};
 use clap_complete::env::CompleteEnv;
-use generator::{Error, Outputs, PROJECTS, Printer, Progress, Project, Request, generate};
+use generator::{
+    Error, Generated, Kind, Outputs, PROJECTS, Printer, Progress, Project, Request, Tuning,
+    generate,
+};
 use glam::DVec3;
 use kernel_brepkit::Brepkit;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 /// Generate the models here.
 #[derive(Parser)]
@@ -25,6 +31,18 @@ use serde_json::{Map, Value};
 struct Cli {
     #[command(subcommand)]
     command: Command,
+
+    /// How to print what's found: what's written to stderr is as it is.
+    #[arg(long, global = true, value_enum, default_value = "text")]
+    output: Output,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Output {
+    /// For a person.
+    Text,
+    /// For a program: one JSON value.
+    Json,
 }
 
 #[derive(Subcommand)]
@@ -37,19 +55,19 @@ enum Command {
         #[arg(value_parser = project, add = ArgValueCandidates::new(projects))]
         project: &'static dyn Project,
     },
+    /// List what a project makes of its parameters, its objects and views,
+    /// and what it wants set by hand: without drawing any.
+    Design(Designed),
     /// Draw a project, and write what's wanted of it.
     Generate(Generate),
 }
 
+/// A project, and what to make it of.
 #[derive(Args)]
-struct Generate {
+struct Designed {
     /// Its name: `list` has them.
     #[arg(value_parser = project, add = ArgValueCandidates::new(projects))]
     project: &'static dyn Project,
-
-    /// The objects and views to draw: all of them, if none. A view takes
-    /// the objects it uses with it.
-    names: Vec<String>,
 
     /// The project's parameters, as JSON: what's left out is its default.
     #[arg(short, long, value_name = "JSON", value_parser = json)]
@@ -69,6 +87,19 @@ struct Generate {
     #[arg(short, long = "set", value_name = "NAME=VALUE", value_parser = setting)]
     set: Vec<(String, Value)>,
 
+    #[command(flatten)]
+    printer: PrinterArgs,
+}
+
+#[derive(Args)]
+struct Generate {
+    #[command(flatten)]
+    designed: Designed,
+
+    /// The objects and views to draw: all of them, if none. A view takes
+    /// the objects it uses with it.
+    names: Vec<String>,
+
     /// What to write.
     #[arg(short, long, value_enum, value_delimiter = ',', default_value = "step")]
     want: Vec<Want>,
@@ -76,9 +107,6 @@ struct Generate {
     /// Where to write it, in a folder of the project's name.
     #[arg(short, long, default_value = "gen", value_hint = ValueHint::DirPath)]
     out: PathBuf,
-
-    #[command(flatten)]
-    printer: PrinterArgs,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -170,7 +198,39 @@ fn set(params: &mut Value, name: &str, value: Value) -> anyhow::Result<()> {
     Ok(())
 }
 
-impl Generate {
+/// What was asked for is wrong: says so as of any bad argument to the
+/// command named.
+fn refuse(command: &str, error: impl std::fmt::Display) -> ! {
+    let mut cli = Cli::command();
+    cli.build();
+    cli.find_subcommand_mut(command)
+        .expect("a command of ours")
+        .error(clap::error::ErrorKind::ValueValidation, error)
+        .exit()
+}
+
+fn tuning(tuning: &[Tuning]) -> Value {
+    let all = tuning
+        .iter()
+        .map(|t| json!({"name": t.name, "value": t.value, "why": t.why}));
+    all.collect()
+}
+
+fn print_tuning(tuning: &[Tuning]) {
+    if !tuning.is_empty() {
+        eprintln!("\nTo set by hand:");
+        for tuning in tuning {
+            eprintln!("  {} = {}\n      {}", tuning.name, tuning.value, tuning.why);
+        }
+    }
+}
+
+fn print_json(value: &Value) -> anyhow::Result<()> {
+    println!("{}", serde_json::to_string_pretty(value)?);
+    Ok(())
+}
+
+impl Designed {
     fn params(&self) -> anyhow::Result<Value> {
         let mut params = match (&self.params, &self.params_file) {
             (Some(params), _) => params.clone(),
@@ -187,16 +247,64 @@ impl Generate {
         Ok(params)
     }
 
-    fn run(&self) -> anyhow::Result<()> {
+    fn printer(&self) -> Printer {
+        Printer {
+            toolheads: self.printer.toolheads,
+            bed: DVec3::from_slice(&self.printer.bed),
+            nozzle: self.printer.nozzle,
+            variants: self.printer.variants,
+        }
+    }
+
+    fn run(&self, output: Output) -> anyhow::Result<()> {
+        let design = match self.project.design(&self.params()?, &self.printer()) {
+            Ok(design) => design,
+            Err(invalid) => refuse("design", invalid),
+        };
+        // The design's, and each object's: as generating all of it gives.
+        let mut by_hand = design.tuning.clone();
+        by_hand.extend(design.objects.iter().flat_map(|o| o.tuning.iter().cloned()));
+        if output == Output::Json {
+            let objects = design
+                .objects
+                .iter()
+                .map(|o| json!({"name": o.name, "description": o.description, "count": o.count}));
+            let views = design
+                .views
+                .iter()
+                .map(|v| json!({"name": v.name, "description": v.description, "uses": v.uses}));
+            return print_json(&json!({
+                "objects": objects.collect::<Value>(),
+                "views": views.collect::<Value>(),
+                "plates": design.plates,
+                "tuning": tuning(&by_hand),
+            }));
+        }
+        let objects = design
+            .objects
+            .iter()
+            .map(|o| ("object", &o.name, &o.description));
+        let views = design
+            .views
+            .iter()
+            .map(|v| ("view", &v.name, &v.description));
+        let all: Vec<_> = views.chain(objects).collect();
+        let width = all.iter().map(|(_, name, _)| name.len()).max().unwrap_or(0);
+        for (kind, name, description) in all {
+            println!("{kind:6}  {name:width$}  {description}");
+        }
+        print_tuning(&by_hand);
+        Ok(())
+    }
+}
+
+impl Generate {
+    fn run(&self, output: Output) -> anyhow::Result<()> {
+        let project = self.designed.project;
         let request = Request {
-            project: self.project,
-            params: self.params()?,
-            printer: Printer {
-                toolheads: self.printer.toolheads,
-                bed: DVec3::from_slice(&self.printer.bed),
-                nozzle: self.printer.nozzle,
-                variants: self.printer.variants,
-            },
+            project,
+            params: self.designed.params()?,
+            printer: self.designed.printer(),
             only: (!self.names.is_empty()).then(|| self.names.clone()),
             want: Outputs {
                 step: self.want.contains(&Want::Step),
@@ -214,24 +322,22 @@ impl Generate {
         };
         let generated = match generate(&request, Brepkit::new, &progress) {
             Ok(generated) => generated,
-            // What was asked for is wrong: say so as any bad argument is.
-            Err(error @ (Error::Invalid(_) | Error::Unknown(_))) => {
-                let mut command = Cli::command();
-                command.build();
-                let generate = command.find_subcommand_mut("generate");
-                generate
-                    .expect("this is that command")
-                    .error(clap::error::ErrorKind::ValueValidation, error)
-                    .exit()
-            }
+            Err(error @ (Error::Invalid(_) | Error::Unknown(_))) => refuse("generate", error),
             Err(error) => return Err(error.into()),
         };
-        let folder = self.out.join(self.project.name());
+        let folder = self.out.join(project.name());
         std::fs::create_dir_all(&folder).with_context(|| format!("making {}", folder.display()))?;
+        let mut written = Vec::new();
         for file in &generated.files {
             let path = folder.join(&file.name);
             std::fs::write(&path, &file.bytes)
                 .with_context(|| format!("writing {}", path.display()))?;
+            written.push(path);
+        }
+        if output == Output::Json {
+            return print_json(&self.json(&written, &generated));
+        }
+        for path in &written {
             println!("{}", path.display());
         }
         if self.want.contains(&Want::Audit) {
@@ -266,19 +372,82 @@ impl Generate {
         for warning in &generated.warnings {
             eprintln!("warning: {warning}");
         }
-        if !generated.tuning.is_empty() {
-            eprintln!("\nTo set by hand:");
-            for tuning in &generated.tuning {
-                eprintln!("  {} = {}\n      {}", tuning.name, tuning.value, tuning.why);
-            }
-        }
+        print_tuning(&generated.tuning);
         Ok(())
+    }
+
+    /// All of it, the reports that weren't asked for left out.
+    fn json(&self, written: &[PathBuf], generated: &Generated) -> Value {
+        let at = |at: DVec3| at.to_array();
+        let mut all = json!({
+            "files": written,
+            "warnings": generated.warnings,
+            "tuning": tuning(&generated.tuning),
+        });
+        if self.want.contains(&Want::Audit) {
+            let spots = generated.spots.iter().map(|spot| {
+                let findings = spot.findings.iter().map(|found| {
+                    let kind = match found.kind {
+                        Kind::Sharp => "sharp",
+                        Kind::Sliver => "sliver",
+                        Kind::Apart => "apart",
+                    };
+                    json!({
+                        "kind": kind,
+                        "at": at(found.at),
+                        "said": found.said,
+                        "low": found.low,
+                        "high": found.high,
+                    })
+                });
+                json!({
+                    "object": spot.object,
+                    "at": at(spot.at),
+                    "said": spot.to_string(),
+                    "findings": findings.collect::<Value>(),
+                })
+            });
+            all["spots"] = spots.collect();
+            all["skipped"] = generated.skipped.into();
+        }
+        if self.want.contains(&Want::Fits) {
+            let fits = generated.fits.iter().map(|fit| {
+                json!({
+                    "view": fit.view,
+                    "pieces": fit.pieces,
+                    "gap": fit.gap,
+                    "overlap": fit.overlap,
+                    "at": at(fit.at),
+                })
+            });
+            all["fits"] = fits.collect();
+        }
+        if self.want.contains(&Want::Printing) {
+            let printed = generated.printed.iter().map(|printed| {
+                json!({
+                    "object": printed.object,
+                    "piece": printed.piece,
+                    "bed": printed.bed,
+                    "overhang": printed.overhang,
+                })
+            });
+            all["printed"] = printed.collect();
+        }
+        all
     }
 }
 
 fn main() -> ExitCode {
     CompleteEnv::with_factory(Cli::command).complete();
-    let done = match Cli::parse().command {
+    let cli = Cli::parse();
+    let output = cli.output;
+    let done = match cli.command {
+        Command::List if output == Output::Json => {
+            let all = PROJECTS
+                .iter()
+                .map(|p| json!({"name": p.name(), "description": p.description()}));
+            print_json(&all.collect())
+        }
         Command::List => {
             let width = PROJECTS.iter().map(|p| p.name().len()).max().unwrap_or(0);
             for project in PROJECTS {
@@ -286,10 +455,12 @@ fn main() -> ExitCode {
             }
             Ok(())
         }
+        // A schema is JSON, whoever it's for.
         Command::Params { project } => serde_json::to_string_pretty(&project.params())
             .map(|schema| println!("{schema}"))
             .map_err(Into::into),
-        Command::Generate(generate) => generate.run(),
+        Command::Design(designed) => designed.run(output),
+        Command::Generate(generate) => generate.run(output),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,

@@ -109,7 +109,7 @@
           '';
         };
 
-        # A small TUI: pick a build123d model or a G-code script
+        # A small TUI: pick a project of crates/ or a G-code script
         # with fzf, then open, generate, preview or upload it.
         f = pkgs.writeShellApplication {
           name = "f";
@@ -130,6 +130,9 @@
             ]
             ++ [
               orca-slicer
+              # It builds crates/cli, to draw with.
+              rust
+              stdenv.cc
               uv
             ];
           text = builtins.readFile ./nix/f.sh;
