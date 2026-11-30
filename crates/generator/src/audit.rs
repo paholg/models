@@ -1,7 +1,7 @@
 //! Looking a drawn object over for what's easy to miss: edges left sharp,
 //! and the slivers that cuts leave where they meet.
 //!
-//! What's looked for, in an object's pieces together, as they sit:
+//! What's looked for, in each of an object's pieces, as they sit:
 //!
 //! * A convex edge whose faces turn by `SHARP` degrees or more, and so has no
 //!   chamfer or fillet. A chamfer's own edges turn by 45, and pass, as does
@@ -10,8 +10,12 @@
 //! * A face smaller than `SLIVER_AREA`, or an edge shorter than
 //!   `SLIVER_EDGE`: what's left between two cuts that nearly coincide.
 //!
-//! Pieces are taken together because an inlay's pocket is sharp on purpose,
-//! and isn't an edge of the object once the inlay is in it.
+//! An inlay's pocket is sharp on purpose, and isn't an edge of the object
+//! once the inlay is in it. So a sharp edge that another piece touches
+//! counts only if it's still one with that piece there: if, in a small ring
+//! round it, enough is outside every piece. The pieces aren't fused to find
+//! that out, which takes a kernel a minute for an inlay of many sides.
+//! Slivers are each piece's own.
 //!
 //! What an object leaves sharp on purpose, it lists as its `skip_audit`:
 //! each a [`Skip`], which says of a finding whether to pass over it.
@@ -20,7 +24,9 @@ use std::fmt;
 
 use glam::DVec3;
 
-use crate::{Draw, Failed, Piece, Solid};
+use std::f64::consts::TAU;
+
+use crate::{Failed, Piece, Side, Solid};
 
 /// A convex edge is sharp from this many degrees between its faces' normals.
 const SHARP: f64 = 65.0;
@@ -32,6 +38,18 @@ const SLIVER_AREA: f64 = 0.01;
 const SLIVER_EDGE: f64 = 0.05;
 /// Findings this near each other are one spot.
 const SPOT: f64 = 4.0;
+/// The ring round an edge that another piece touches: how far from it, and
+/// how many points of it are asked about. Smaller than any chamfer.
+const RING: f64 = 0.05;
+const RING_POINTS: usize = 36;
+/// Every this many of them are asked about first.
+const COARSE: usize = 3;
+/// Nearer a piece's surface than this, a point is on it: a face is found
+/// among its corners, which is that far off it, if it's a short one of a
+/// curve.
+const ON: f64 = 1e-3;
+/// Findings nearer each other than this are of one edge.
+const SAME: f64 = 1e-6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -92,6 +110,9 @@ pub struct Skip {
     /// Why it's meant.
     pub why: String,
     pub skips: Box<Skips>,
+    /// Whether it passes over every sharp edge there is: none is looked
+    /// for, then.
+    pub every_sharp: bool,
 }
 
 impl Skip {
@@ -99,6 +120,7 @@ impl Skip {
         Self {
             why: why.into(),
             skips: Box::new(skips),
+            every_sharp: false,
         }
     }
 
@@ -115,12 +137,18 @@ impl Skip {
     /// Any sharp edge, leaving slivers: for what's all joints, whose edges
     /// are to meet square.
     pub fn any_sharp(why: &str) -> Self {
-        Self::new(why, |found, _| found.kind == Kind::Sharp)
+        Self {
+            every_sharp: true,
+            ..Self::new(why, |found, _| found.kind == Kind::Sharp)
+        }
     }
 
     /// Anything at all: the object isn't audited.
     pub fn anywhere(why: &str) -> Self {
-        Self::new(why, |_, _| true)
+        Self {
+            every_sharp: true,
+            ..Self::new(why, |_, _| true)
+        }
     }
 }
 
@@ -129,74 +157,229 @@ pub(crate) struct Audited {
     pub spots: Vec<Spot>,
     /// How many findings its skips passed over.
     pub skipped: usize,
-    /// Why its pieces were looked over one by one, if they were, as they
-    /// wouldn't go together: the faces between them are then edges too.
-    pub apart: Option<String>,
 }
 
-fn found(solid: &Solid, all: &mut Vec<Finding>) -> Result<(), Failed> {
+/// A piece as it sits, and the box round it.
+struct Sitting {
+    solid: Solid,
+    bounds: [DVec3; 2],
+}
+
+/// What an object passes over, and the box round it as it sits.
+struct Passing<'a> {
+    skip: &'a [Skip],
+    bounds: [DVec3; 2],
+    /// Whether sharp edges are looked for at all.
+    sharp: bool,
+    passed: usize,
+}
+
+/// Something found on a piece, which another piece may hide.
+struct Found {
+    piece: usize,
+    finding: Finding,
+    /// Which way a sharp edge runs.
+    along: DVec3,
+    /// The other pieces that touch it.
+    touched: Vec<usize>,
+}
+
+/// A piece's findings, added to `all`: but for what the object passes over,
+/// which is only counted.
+fn found(
+    own: usize,
+    solid: &Solid,
+    passing: &mut Passing,
+    all: &mut Vec<Found>,
+) -> Result<(), Failed> {
+    let mut find = |finding: Finding, along: DVec3| {
+        // Two pieces' edges where they meet are one edge of the object.
+        let again =
+            |f: &Found| f.finding.kind == finding.kind && f.finding.at.distance(finding.at) < SAME;
+        if all.iter().any(again) {
+            return;
+        }
+        let passes = |skip: &Skip| (skip.skips)(&finding, &passing.bounds);
+        if passing.skip.iter().any(passes) {
+            passing.passed += 1;
+            return;
+        }
+        all.push(Found {
+            piece: own,
+            finding,
+            along,
+            touched: Vec::new(),
+        });
+    };
     for face in solid.faces()? {
         if face.area < SLIVER_AREA {
-            all.push(Finding {
+            let found = Finding {
                 kind: Kind::Sliver,
                 at: face.at,
                 said: "face".into(),
                 low: face.bounds[0].z,
                 high: face.bounds[1].z,
-            });
+            };
+            find(found, DVec3::ZERO);
         }
     }
     for edge in solid.edges()? {
         let heights = [edge.ends[0].z, edge.ends[1].z, edge.middle.z];
-        let low = heights.into_iter().fold(f64::MAX, f64::min);
-        let high = heights.into_iter().fold(f64::MIN, f64::max);
-        let mut find = |kind, said: String| {
-            all.push(Finding {
-                kind,
-                at: edge.middle,
-                said,
-                low,
-                high,
-            });
+        let finding = |kind, said: String| Finding {
+            kind,
+            at: edge.middle,
+            said,
+            low: heights.into_iter().fold(f64::MAX, f64::min),
+            high: heights.into_iter().fold(f64::MIN, f64::max),
         };
         if edge.length < SLIVER_EDGE {
-            find(Kind::Sliver, "edge".into());
+            find(finding(Kind::Sliver, "edge".into()), edge.along);
         }
-        if edge.convex == Some(true) && edge.turn >= SHARP && edge.length >= SHARP_LENGTH {
-            find(Kind::Sharp, format!("{:.1} mm", edge.length));
+        let ridge = edge.convex == Some(true) && edge.turn >= SHARP;
+        if passing.sharp && ridge && edge.length >= SHARP_LENGTH {
+            let said = format!("{:.1} mm", edge.length);
+            find(finding(Kind::Sharp, said), edge.along);
         }
     }
     Ok(())
 }
 
+/// What of `all` shows on the object: not a sliver another piece touches,
+/// which is in a joint, a short side of an inlay's curve say; nor a sharp
+/// edge one touches, unless enough of a ring round it is outside every
+/// piece. Each piece is asked about all its points at once.
+fn showing(all: Vec<Found>, pieces: &[Sitting]) -> Result<Vec<Finding>, Failed> {
+    let mut all = all;
+    let reach = DVec3::splat(2.0 * RING);
+    for (i, piece) in pieces.iter().enumerate() {
+        let [low, high] = piece.bounds;
+        let near: Vec<usize> = (0..all.len())
+            .filter(|&k| {
+                let at = all[k].finding.at;
+                all[k].piece != i && at.cmpge(low - reach).all() && at.cmple(high + reach).all()
+            })
+            .collect();
+        let points: Vec<DVec3> = near.iter().map(|&k| all[k].finding.at).collect();
+        for (&k, side) in near.iter().zip(piece.solid.sides(&points, ON)?) {
+            if side != Side::Outside {
+                all[k].touched.push(i);
+            }
+        }
+    }
+    // Round each sharp edge that's touched, a ring: which of its points
+    // are outside every piece that's there.
+    let ringed: Vec<usize> = (0..all.len())
+        .filter(|&k| all[k].finding.kind == Kind::Sharp && !all[k].touched.is_empty())
+        .collect();
+    let ring = |found: &Found| -> Vec<DVec3> {
+        let across = found.along.any_orthonormal_vector();
+        let (u, v) = (across, found.along.cross(across));
+        (0..RING_POINTS)
+            .map(|n| {
+                let (sin, cos) = (TAU * n as f64 / RING_POINTS as f64).sin_cos();
+                found.finding.at + RING * (cos * u + sin * v)
+            })
+            .collect()
+    };
+    // A ridge of `SHARP` degrees leaves that much more than half the ring
+    // open; a point either way is within the ring's own grain.
+    let sharp = (180.0 + SHARP) / 360.0 * RING_POINTS as f64 - 1.0;
+    let mut open: Vec<Vec<bool>> = vec![vec![true; RING_POINTS]; ringed.len()];
+    let mut settled: Vec<Option<bool>> = vec![None; ringed.len()];
+    // Every `COARSE`th point first, which settles most: an edge another
+    // piece is flush with has half its ring open, and one that stands,
+    // three quarters. Then the rest, for those between.
+    for coarse in [true, false] {
+        let asked: Vec<usize> = (0..RING_POINTS)
+            .filter(|n| (n % COARSE == 0) == coarse)
+            .collect();
+        for (i, piece) in pieces.iter().enumerate() {
+            let there: Vec<usize> = (0..ringed.len())
+                .filter(|&r| {
+                    let found = &all[ringed[r]];
+                    settled[r].is_none() && (found.piece == i || found.touched.contains(&i))
+                })
+                .collect();
+            let mut points = Vec::new();
+            for &r in &there {
+                let ring = ring(&all[ringed[r]]);
+                points.extend(asked.iter().map(|&n| ring[n]));
+            }
+            let sides = piece.solid.sides(&points, ON)?;
+            for (at, side) in sides.into_iter().enumerate() {
+                let (r, n) = (there[at / asked.len()], asked[at % asked.len()]);
+                open[r][n] &= side == Side::Outside;
+            }
+        }
+        for r in 0..ringed.len() {
+            if settled[r].is_some() {
+                continue;
+            }
+            let count = |every: usize| {
+                let of = (0..RING_POINTS).filter(|n| n % every == 0);
+                of.filter(|&n| open[r][n]).count() as f64
+            };
+            settled[r] = if coarse {
+                // Each stands for `COARSE` points, give or take one of its
+                // own either way.
+                let grain = COARSE as f64;
+                let (least, most) = ((count(COARSE) - 1.0) * grain, (count(COARSE) + 1.0) * grain);
+                if most < sharp {
+                    Some(false)
+                } else if least >= sharp {
+                    Some(true)
+                } else {
+                    None
+                }
+            } else {
+                Some(count(1) >= sharp)
+            };
+        }
+    }
+    let mut hidden = vec![false; all.len()];
+    for (r, &k) in ringed.iter().enumerate() {
+        hidden[k] = settled[r] == Some(false);
+    }
+    Ok(all
+        .into_iter()
+        .zip(hidden)
+        .filter(|(found, hidden)| match found.finding.kind {
+            Kind::Sharp => !hidden,
+            Kind::Sliver => found.touched.is_empty(),
+        })
+        .map(|(found, _)| found.finding)
+        .collect())
+}
+
 /// What's wrong with an object, whose pieces these are.
-pub(crate) fn audit(
-    draw: &Draw,
-    object: &str,
-    pieces: &[Piece],
-    skip: &[Skip],
-) -> Result<Audited, Failed> {
-    let sitting: Vec<Solid> = pieces
+pub(crate) fn audit(object: &str, pieces: &[Piece], skip: &[Skip]) -> Result<Audited, Failed> {
+    let sitting: Vec<Sitting> = pieces
         .iter()
-        .map(|piece| piece.solid.placed(&piece.at))
-        .collect::<Result<_, _>>()?;
-    // As one, where they touch; or each alone, where they don't make one.
-    let (solids, apart) = match draw.fuse(&sitting) {
-        Ok(whole) => (vec![whole], None),
-        Err(failed) => (sitting, (pieces.len() > 1).then_some(failed.why)),
+        .map(|piece| {
+            let solid = piece.solid.placed(&piece.at)?;
+            let bounds = solid.bounds()?;
+            Ok(Sitting { solid, bounds })
+        })
+        .collect::<Result<_, Failed>>()?;
+    let low = sitting.iter().map(|s| s.bounds[0]);
+    let high = sitting.iter().map(|s| s.bounds[1]);
+    let mut passing = Passing {
+        skip,
+        bounds: [
+            low.fold(DVec3::MAX, DVec3::min),
+            high.fold(DVec3::MIN, DVec3::max),
+        ],
+        // No sharp edge is looked for where every one would be passed
+        // over.
+        sharp: !skip.iter().any(|skip| skip.every_sharp),
+        passed: 0,
     };
     let mut all = Vec::new();
-    let (mut low, mut high) = (DVec3::MAX, DVec3::MIN);
-    for solid in &solids {
-        found(solid, &mut all)?;
-        let [a, b] = solid.bounds()?;
-        (low, high) = (low.min(a), high.max(b));
+    for (own, piece) in sitting.iter().enumerate() {
+        found(own, &piece.solid, &mut passing, &mut all)?;
     }
-    let count = all.len();
-    let bounds = [low, high];
-    all.retain(|found| !skip.iter().any(|skip| (skip.skips)(found, &bounds)));
     let mut spots: Vec<Spot> = Vec::new();
-    for found in all {
+    for found in showing(all, &sitting)? {
         match spots.iter_mut().find(|s| s.at.distance(found.at) < SPOT) {
             Some(spot) => spot.findings.push(found),
             None => spots.push(Spot {
@@ -207,8 +390,7 @@ pub(crate) fn audit(
         }
     }
     Ok(Audited {
-        skipped: count - spots.iter().map(|s| s.findings.len()).sum::<usize>(),
+        skipped: passing.passed,
         spots,
-        apart,
     })
 }

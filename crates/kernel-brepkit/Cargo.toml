@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+brepkit-check = "4.11.62"
 brepkit-heal = "4.11.62"
 brepkit-io = "4.11.62"
 brepkit-math = "4.11.62"

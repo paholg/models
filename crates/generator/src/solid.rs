@@ -7,7 +7,8 @@ use std::rc::Rc;
 use glam::{DVec2, DVec3};
 
 use crate::{
-    Edge, Face, Failed, Kernel, Measure, Mesh, Placed, Placement, Plane, Profile, Region, SolidId,
+    Edge, Face, Failed, Kernel, Measure, Mesh, Placed, Placement, Plane, Profile, Region, Side,
+    SolidId,
 };
 
 type Shared = Rc<RefCell<dyn Kernel>>;
@@ -262,6 +263,12 @@ impl Solid {
     /// measure is slow to take.
     pub fn mesh(&self, tolerance: f64) -> Result<Mesh, Failed> {
         self.kernel.borrow().mesh(self.id, tolerance)
+    }
+
+    /// Where each of these points is of it: on it, if within `tolerance` of
+    /// its surface.
+    pub fn sides(&self, points: &[DVec3], tolerance: f64) -> Result<Vec<Side>, Failed> {
+        self.kernel.borrow().sides(self.id, points, tolerance)
     }
 
     /// The corners of the box round it, without its volume, which may be

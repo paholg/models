@@ -58,6 +58,7 @@ pub fn of(topo: &Topology, solid: SolidId) -> Result<Vec<Edge>, String> {
             kind,
             ends: [start, end].map(|p| DVec3::new(p.x(), p.y(), p.z())),
             middle: DVec3::new(at.x(), at.y(), at.z()),
+            along: DVec3::new(along.x(), along.y(), along.z()).normalize_or_zero(),
             length: edge_length(topo, id).map_err(|e| e.to_string())?,
             convex,
             turn,

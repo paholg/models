@@ -34,6 +34,8 @@ pub struct Edge {
     pub ends: [DVec3; 2],
     /// Halfway along it.
     pub middle: DVec3,
+    /// Which way it runs there: of length one.
+    pub along: DVec3,
     pub length: f64,
     /// Whether its faces meet in a ridge, not a valley; none where they meet
     /// smoothly.
@@ -41,6 +43,15 @@ pub struct Edge {
     /// How far its faces' normals turn across it, there, in degrees: 90 at
     /// a box's edge, 45 at a chamfer's.
     pub turn: f64,
+}
+
+/// Where a point is, of a solid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Inside,
+    Outside,
+    /// On its surface.
+    On,
 }
 
 /// A face, as an audit looks faces over.
@@ -146,6 +157,11 @@ pub trait Kernel {
     fn faces(&self, solid: SolidId) -> Result<Vec<Face>, Failed>;
 
     fn measure(&self, solid: SolidId) -> Result<Measure, Failed>;
+
+    /// Where each of these points is of a solid: on it, if within
+    /// `tolerance` of its surface. Many at once, as a kernel may have to
+    /// ready the solid to be asked.
+    fn sides(&self, solid: SolidId, points: &[DVec3], tolerance: f64) -> Result<Vec<Side>, Failed>;
 
     /// The corners of the box round a solid, alone: its volume may be slow
     /// to take.

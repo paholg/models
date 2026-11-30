@@ -626,6 +626,7 @@ dependencies = [
 name = "kernel-brepkit"
 version = "0.1.0"
 dependencies = [
+ "brepkit-check",
  "brepkit-heal",
  "brepkit-io",
  "brepkit-math",

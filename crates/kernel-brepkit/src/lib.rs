@@ -11,6 +11,7 @@ mod sketch;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 
+use brepkit_check::classify::{ClassifyOptions, PointClassification, SolidClassifier};
 use brepkit_heal::upgrade::unify_same_domain::{UnifyOptions, unify_same_domain};
 use brepkit_math::mat::Mat4;
 use brepkit_operations::OperationsError;
@@ -28,7 +29,7 @@ use brepkit_topology::shell::Shell;
 use brepkit_topology::solid::Solid;
 use brepkit_topology::{SolidId as Made, Topology};
 use generator::{
-    Edge, EdgeId, EdgeKind, Face, Failed, Kernel, Measure, Mesh, Placed, Placement, SolidId,
+    Edge, EdgeId, EdgeKind, Face, Failed, Kernel, Measure, Mesh, Placed, Placement, Side, SolidId,
 };
 use glam::DVec3;
 
@@ -432,6 +433,32 @@ impl Kernel for Brepkit {
             volume,
             bounds: [corner(bounds.min), corner(bounds.max)],
         })
+    }
+
+    fn sides(&self, solid: SolidId, points: &[DVec3], tolerance: f64) -> Result<Vec<Side>, Failed> {
+        let doing = "sides";
+        let solid = self.kept(doing, solid)?.whole;
+        // The solid's faces are sorted into a tree once, for all the points:
+        // asked one at a time, they're sorted again for each.
+        let asked = SolidClassifier::new(&self.topo, solid).map_err(|e| failed(doing, e))?;
+        let options = ClassifyOptions {
+            tolerance,
+            ..ClassifyOptions::default()
+        };
+        points
+            .iter()
+            .map(|p| {
+                let point = brepkit_math::vec::Point3::new(p.x, p.y, p.z);
+                let side = asked
+                    .classify(point, &options)
+                    .map_err(|e| failed(doing, e))?;
+                Ok(match side {
+                    PointClassification::Inside => Side::Inside,
+                    PointClassification::Outside => Side::Outside,
+                    PointClassification::OnBoundary => Side::On,
+                })
+            })
+            .collect()
     }
 
     fn bounds(&self, solid: SolidId) -> Result<[DVec3; 2], Failed> {

@@ -60,25 +60,53 @@ impl Typed for Blocks {
             let solid = block(draw, size)?.chamfer(0.6, |_| true)?;
             Ok(vec![piece(solid, DVec3::ZERO)])
         };
-        // Two that sit end to end: one block of 40, but for a sliver of a
-        // step between them.
-        let stepped = move |draw: &Draw| {
-            let taller = block(draw, size + 0.02 * DVec3::Z)?;
+        // Two that sit end to end: one block of 40.
+        let joined = move |draw: &Draw| {
             Ok(vec![
                 piece(block(draw, size)?, DVec3::ZERO),
-                piece(taller, 20.0 * DVec3::X),
+                piece(block(draw, size)?, 20.0 * DVec3::X),
             ])
+        };
+        // Two that meet in a mitre, each a knife's edge there alone: a
+        // square corner between them.
+        let mitred = move |draw: &Draw| {
+            let wedge = |points: [(f64, f64); 4]| {
+                let base = Profile::polygon(&points.map(DVec2::from));
+                draw.extrude(&base.on(generator::Plane::XY), 5.0)
+            };
+            Ok(vec![
+                piece(
+                    wedge([(0.0, 0.0), (10.0, 0.0), (10.0, 2.0), (2.0, 2.0)])?,
+                    DVec3::ZERO,
+                ),
+                piece(
+                    wedge([(0.0, 0.0), (2.0, 2.0), (2.0, 10.0), (0.0, 10.0)])?,
+                    DVec3::ZERO,
+                ),
+            ])
+        };
+        // A block with a pocket in its top, and what fills it, flush.
+        let inlaid = move |draw: &Draw| {
+            let inlay = block(draw, DVec3::new(6.0, 4.0, 1.0))?;
+            let at = Placement::moved(DVec3::new(7.0, 3.0, 4.0));
+            let pocket = inlay.placed(&at)?;
+            let mut holder = piece(block(draw, size)?.cut(&pocket)?, DVec3::ZERO);
+            holder.name = "holder".into();
+            Ok(vec![holder, piece(inlay, DVec3::new(7.0, 3.0, 4.0))])
         };
         Ok(Design {
             objects: vec![
                 object("sharp", Vec::new(), Box::new(sharp)),
                 object("eased", Vec::new(), Box::new(eased)),
                 object("topless", vec![Skip::on_top("its rim")], Box::new(sharp)),
+                object("joined", Vec::new(), Box::new(joined)),
                 object(
                     "joints",
                     vec![Skip::any_sharp("all joints")],
-                    Box::new(stepped),
+                    Box::new(joined),
                 ),
+                object("mitred", Vec::new(), Box::new(mitred)),
+                object("inlaid", Vec::new(), Box::new(inlaid)),
             ],
             ..Design::default()
         })
@@ -126,16 +154,38 @@ fn what_an_object_skips_is_counted() {
     assert!(found.iter().all(|f| f.low < 5.0 - 1e-3));
 }
 
-#[test]
-fn pieces_are_audited_as_one() {
-    let made = audited("joints");
+/// How many sharp edges an object's audit found, and passed over.
+fn sharp(name: &str) -> (usize, usize) {
+    let made = audited(name);
     assert!(made.warnings.is_empty(), "{:?}", made.warnings);
-    // The step between them: a face 0.02 mm high, and its two ends.
     let found: Vec<_> = made.spots.iter().flat_map(|s| &s.findings).collect();
-    assert!(found.iter().all(|f| f.kind == Kind::Sliver));
-    let said: Vec<&str> = found.iter().map(|f| f.said.as_str()).collect();
-    assert_eq!(said.iter().filter(|s| **s == "edge").count(), 2, "{said:?}");
-    // The faces between them aren't the object's, so nor are their edges:
-    // a block's twelve, two of them in two by the step, and the step's top.
-    assert_eq!(made.skipped, 15);
+    assert!(found.iter().all(|f| f.kind == Kind::Sharp), "{found:?}");
+    (found.len(), made.skipped)
+}
+
+#[test]
+fn an_edge_another_piece_is_flush_with_isnt_the_objects() {
+    // Each block's eight that aren't in the face between them.
+    assert_eq!(sharp("joined"), (16, 0));
+    // The holder's twelve: not its pocket's rim, nor its floor's edges, nor
+    // any of the inlay's.
+    assert_eq!(sharp("inlaid"), (12, 0));
+}
+
+#[test]
+fn a_ridge_two_pieces_make_is_found_once() {
+    let made = audited("mitred");
+    let found: Vec<_> = made.spots.iter().flat_map(|s| &s.findings).collect();
+    // Up the corner where the mitre comes out: both pieces' edge, and
+    // neither's alone.
+    let ridge = |f: &&&generator::Finding| f.at.truncate().length() < 1e-6;
+    assert_eq!(found.iter().filter(ridge).count(), 1, "{found:?}");
+    // And nothing up the mitre's inside end, a corner the two fill.
+    let inside = |f: &&&generator::Finding| f.at.truncate().distance(DVec2::splat(2.0)) < 1e-6;
+    assert_eq!(found.iter().filter(inside).count(), 0);
+}
+
+#[test]
+fn no_sharp_edge_is_looked_for_where_all_are_passed_over() {
+    assert_eq!(sharp("joints"), (0, 0));
 }

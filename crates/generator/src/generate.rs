@@ -144,17 +144,9 @@ pub fn generate(
             laid.push(one);
         }
         if request.want.audit {
-            let audited =
-                audit::audit(&draw, name, &pieces, &object.skip_audit).map_err(failed(name))?;
+            let audited = audit::audit(name, &pieces, &object.skip_audit).map_err(failed(name))?;
             generated.spots.extend(audited.spots);
             generated.skipped += audited.skipped;
-            if audited.apart.is_some() {
-                generated.warnings.push(format!(
-                    "the pieces of {name} don't make one solid as they sit ({}), so each was \
-                     audited alone: where they meet may be listed as sharp",
-                    audited.apart.as_deref().unwrap_or_default()
-                ));
-            }
         }
         generated.tuning.extend(object.tuning.iter().cloned());
         drawn.insert(name.clone(), pieces);
