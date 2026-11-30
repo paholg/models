@@ -6,7 +6,7 @@
 use glam::{DVec3, dvec2};
 
 use super::face::{MOUTHS, mouth};
-use super::sheet::{D, H, R, Skin, Style, eye_outlines, inside, lift, seen};
+use super::sheet::{D, H, R, Skin, Style, eye_outlines, flats, inside, lift, seen};
 use super::slot::{MAG_OVER, SlotAt};
 use super::wand::{PRESS, socket};
 use crate::{Draw, Failed, Piece, Placement, Plane, Profile, Solid};
@@ -17,6 +17,8 @@ const EYE_DEPTH: f64 = 0.8;
 const MOUTH_BACK: f64 = 5.5;
 /// Black round the slot's opening, at the least.
 const MOUTH_RIM: f64 = 0.5;
+/// How near the mouth's flats keep to its outline.
+const MOUTH_WITHIN: f64 = 0.01;
 
 /// An outline on the face, cut into it straight out from y = 0.
 fn into_face(draw: &Draw, outline: &Profile) -> Result<Solid, Failed> {
@@ -33,6 +35,19 @@ fn parts(shape: &Profile) -> impl Iterator<Item = Profile> + '_ {
     shape.regions.iter().map(|region| Profile {
         regions: vec![region.clone()],
     })
+}
+
+/// A solid less these, which needn't touch: cut by them all as one, if
+/// they fuse to one that brepkit will cut with, or one after another.
+fn cut_by(draw: &Draw, solid: &Solid, tools: &[Solid]) -> Result<Solid, Failed> {
+    if tools.len() > 1
+        && let Ok(cut) = draw.fuse(tools).and_then(|tool| solid.cut(&tool))
+    {
+        return Ok(cut);
+    }
+    tools
+        .iter()
+        .try_fold(solid.clone(), |cut, tool| cut.cut(tool))
 }
 
 /// The magnets go in once the print is past their pocket's top: the same
@@ -117,51 +132,51 @@ pub fn ghost(draw: &Draw, style: &Style, pause: f64) -> Result<Vec<Piece>, Faile
         0.0,
         2.0 * H,
     )?;
-    // Its outline in 400 flats, as the skin's is in flats: brepkit won't
-    // cut the frown's as the curve it's drawn as, whose corners turn
-    // tightly.
-    let deep = into_face(draw, &Profile::polygon(&rim))?
+    // Its outline in flats, as the skin's is in flats, within a hundredth
+    // of a millimeter of it: brepkit won't cut the frown's as the curve
+    // it's drawn as, whose corners turn tightly. And no more of them than
+    // that takes: each is a face to cut the skin with, twice.
+    let outline = flats(&mouth.outline.regions[0].outline, MOUTH_WITHIN);
+    let deep = into_face(draw, &Profile::polygon(&outline))?
         .cut(&back)
         .map_err(named("mouth"))?;
     let tube = at.lining_tube(draw)?;
     let magnets = at.magnet_pocket(draw, pause)?;
-    // The slot is within its lining and the mouth's black, so the white
-    // needn't be cut by it too.
-    cuts.push(deep.clone());
-    cuts.push(tube.clone());
-    cuts.extend(socket(draw, PRESS)?);
-    cuts.push(magnets.clone());
-    cuts.push(skin.groove(draw).map_err(named("groove"))?);
-    let mut white = whole.clone();
-    for (i, cut) in cuts.iter().enumerate() {
-        white = white.cut(cut).map_err(|failed| Failed {
-            doing: "sheet",
-            why: format!("{}, of cut {i} of {}", failed.why, cuts.len()),
-        })?;
-    }
-    let mouth = draw
+    // Each cut into the skin is slow, of so many flats: so what cuts it
+    // is put together first, as far as it's in one piece, which brepkit
+    // wants of what it cuts with. The slot is within its lining and the
+    // mouth's black, so the white needn't be cut by it too.
+    let both = draw
         .fuse(&[deep, tube])
-        .map_err(named("mouth and lining"))?
-        .common(&whole)
-        .map_err(named("mouth in the skin"))?;
-    // Its rounds cross the face by a little, not to end on it: by how much
-    // is no matter, and brepkit won't cut every slot at every one, so by
-    // the first of these it will.
+        .map_err(named("mouth and lining"))?;
+    let mut white = whole.clone();
+    for (what, group) in [
+        ("eyes", cuts),
+        ("mouth", vec![both.clone(), magnets.clone()]),
+        ("socket", socket(draw, PRESS)?),
+    ] {
+        white = cut_by(draw, &white, &group).map_err(named(what))?;
+    }
+    // The mouth's black, less the slot, whose rounds cross the face by a
+    // little, not to end on it: by how much is no matter, and brepkit
+    // won't cut every slot at every one, so by the first of these it will.
+    // It's kept to the skin first: brepkit is slower to, once it's cut.
     let mut black = Err(Failed {
         doing: "slot",
         why: "not tried".into(),
     });
+    let mouth = both.common(&whole).map_err(named("mouth in the skin"))?;
     for past in [0.4, 0.45, 0.35, 0.5] {
+        let slot = at.slot(draw, past).map_err(named("slot's shape"))?;
         black = mouth
-            .cut(&at.slot(draw, past).map_err(named("slot's shape"))?)
+            .cut(&slot)
+            .and_then(|black| black.cut(&magnets))
             .map_err(named("slot"));
         if black.is_ok() {
             break;
         }
     }
-    let black = black?
-        .cut(&magnets)
-        .map_err(named("magnets in the mouth"))?;
+    let black = black?;
     let piece = |solid: Solid, name: &str, color: &str| {
         Piece::builder()
             .solid(solid)

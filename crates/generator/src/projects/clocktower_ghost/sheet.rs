@@ -184,8 +184,36 @@ pub fn eye_outlines(eyes: &str, mouth: &str) -> Result<[Profile; 2], Failed> {
     ])
 }
 
+/// An outline's corners in flats, each as long as stays within so far of
+/// it: longer where it's straighter, and its own corners kept.
+pub fn flats(outline: &Outline, within: f64) -> Vec<DVec2> {
+    let mut corners: Vec<DVec2> = Vec::new();
+    kurbo::flatten(path(outline), within, |el| match el {
+        PathEl::MoveTo(p) | PathEl::LineTo(p) => {
+            let p = dvec2(p.x, p.y);
+            if corners.last().is_none_or(|last| last.distance(p) > 1e-9) {
+                corners.push(p);
+            }
+        }
+        _ => {}
+    });
+    if corners.len() > 1 && corners[0].distance(corners[corners.len() - 1]) < 1e-9 {
+        corners.pop();
+    }
+    corners
+}
+
 /// An outline as 400 points round it, evenly, each through f.
 pub fn seen(outline: &Outline, f: &dyn Fn(DVec2) -> DVec2) -> Vec<DVec2> {
+    let mut fine = Vec::new();
+    kurbo::flatten(path(outline), 1e-5, |el| match el {
+        PathEl::MoveTo(p) | PathEl::LineTo(p) => fine.push(dvec2(p.x, p.y)),
+        _ => {}
+    });
+    evenly(&fine, f)
+}
+
+fn path(outline: &Outline) -> kurbo::BezPath {
     let mut path = kurbo::BezPath::new();
     path.move_to(Point::new(outline.start.x, outline.start.y));
     let mut from = outline.start;
@@ -234,12 +262,11 @@ pub fn seen(outline: &Outline, f: &dyn Fn(DVec2) -> DVec2) -> Vec<DVec2> {
         };
     }
     path.close_path();
-    let mut fine = Vec::new();
-    kurbo::flatten(path, 1e-5, |el| match el {
-        PathEl::MoveTo(p) | PathEl::LineTo(p) => fine.push(dvec2(p.x, p.y)),
-        _ => {}
-    });
-    // Evenly along it.
+    path
+}
+
+/// 400 points evenly along a line of many, each through f.
+fn evenly(fine: &[DVec2], f: &dyn Fn(DVec2) -> DVec2) -> Vec<DVec2> {
     let lengths: Vec<f64> = fine.windows(2).map(|p| p[0].distance(p[1])).collect();
     let all: f64 = lengths.iter().sum();
     let mut out = Vec::new();
@@ -370,7 +397,16 @@ impl Skin {
     /// points. This is flat from each point to the next, within a fiftieth
     /// of a millimeter of that: brepkit can't be relied on to cut into the
     /// smooth one.
+    ///
+    /// Its underside has the groove under the hem in it, not cut from it
+    /// after, which is brepkit's slowest cut of all: inside a rim that
+    /// follows the hem, closing in at 45°, and outside a cone round the
+    /// socket, opening out at 45°. Its peak is where they meet, higher
+    /// where the hem ripples out, and rounded. The rim is drawn in toward
+    /// the axis, not offset, which would pinch where the ripples curve
+    /// tightly.
     pub fn solid(&self, draw: &Draw) -> Result<Solid, Failed> {
+        const ARC: usize = 6;
         let top = SHOULDER + self.taller;
         let tall = H + self.taller;
         let mut heights = vec![FOOT_CHAMFER];
@@ -380,11 +416,33 @@ impl Skin {
                 .step_by(6)
                 .map(|a| top + (tall - top) * f64::from(a).to_radians().sin()),
         );
-        let mut points = self.ring(0.0, FOOT_CHAMFER);
+        // Under it, from the socket's boss out: the cone's foot, round the
+        // groove's peak, and the rim's inside. Each ring of so many points.
+        let under = ARC + 3;
+        let mut points = Vec::new();
+        for k in 0..under {
+            for j in 0..ROUND {
+                let a = 360.0 * j as f64 / ROUND as f64;
+                let edge = self.radius(0.0, a) - FOOT_CHAMFER - GROOVE_RIM;
+                let peak = dvec2((edge + GROOVE_IN) / 2.0, (edge - GROOVE_IN) / 2.0);
+                let center = peak - GROOVE_ROUND * 2f64.sqrt() * DVec2::Y;
+                // Out from the axis, and up.
+                let at = match k {
+                    0 => dvec2(GROOVE_IN, 0.0),
+                    k if k == under - 1 => dvec2(edge, 0.0),
+                    k => {
+                        let turn = (135.0 - 90.0 * (k - 1) as f64 / ARC as f64).to_radians();
+                        center + GROOVE_ROUND * DVec2::from_angle(turn)
+                    }
+                };
+                points.push((at.x * DVec2::from_angle(a.to_radians())).extend(at.y));
+            }
+        }
+        points.extend(self.ring(0.0, FOOT_CHAMFER));
         for &z in &heights {
             points.extend(self.ring(z, 0.0));
         }
-        let rings = heights.len() + 1;
+        let rings = under + heights.len() + 1;
         let (crown, foot) = (points.len() as u32, points.len() as u32 + 1);
         points.extend([dvec3(0.0, 0.0, tall), DVec3::ZERO]);
         let at = |ring: usize, j: usize| (ring * ROUND + j % ROUND) as u32;
@@ -399,45 +457,6 @@ impl Skin {
             triangles.push([at(0, j + 1), at(0, j), foot]);
         }
         draw.facets(&points, &triangles)
-    }
-
-    /// What cuts the groove under the hem, reaching below the bed to cut
-    /// cleanly: inside the hem's outline drawn in by the rim, closing in at
-    /// 45°, and outside a cone round the socket, opening out at 45°. Its
-    /// peak is where they meet, higher where the hem ripples out, and
-    /// rounded. Drawn in toward the axis, not offset, which would pinch
-    /// where the ripples curve tightly.
-    pub fn groove(&self, draw: &Draw) -> Result<Solid, Failed> {
-        const ARC: usize = 6;
-        let rim = FOOT_CHAMFER + GROOVE_RIM;
-        let mut points = Vec::new();
-        for j in 0..ROUND {
-            let a = 360.0 * j as f64 / ROUND as f64;
-            let out = DVec2::from_angle(a.to_radians());
-            // Out from the axis and up: the cone's foot, round the peak,
-            // and the hem's foot.
-            let edge = self.radius(0.0, a) - rim;
-            let peak = dvec2((edge + GROOVE_IN) / 2.0, (edge - GROOVE_IN) / 2.0);
-            let center = peak - GROOVE_ROUND * 2f64.sqrt() * DVec2::Y;
-            let mut section = vec![dvec2(GROOVE_IN - 1.0, -1.0)];
-            section.extend((0..=ARC).map(|k| {
-                let turn = (135.0 - 90.0 * k as f64 / ARC as f64).to_radians();
-                center + GROOVE_ROUND * DVec2::from_angle(turn)
-            }));
-            section.push(dvec2(edge + 1.0, -1.0));
-            points.extend(section.into_iter().map(|p| (p.x * out).extend(p.y)));
-        }
-        let across = ARC + 3;
-        let at = |j: usize, k: usize| ((j % ROUND) * across + k % across) as u32;
-        let mut triangles = Vec::new();
-        for j in 0..ROUND {
-            for k in 0..across {
-                let (a, b) = (at(j, k), at(j + 1, k));
-                let (c, d) = (at(j + 1, k + 1), at(j, k + 1));
-                triangles.extend([[a, b, c], [a, c, d]]);
-            }
-        }
-        super::slot::closed(draw, &points, triangles)
     }
 
     /// Where the skin is shrunk about, for what's so far inside it: the

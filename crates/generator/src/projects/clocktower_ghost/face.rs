@@ -261,11 +261,12 @@ fn star(r: f64, inner: f64, points: usize) -> Profile {
 
 /// A stroke w wide, winding out from the middle to r, counter-clockwise.
 ///
-/// Each side is build123d's curve through its points, in flats, eight to
-/// each stretch between them: brepkit takes the curves themselves for
-/// crossing at the middle.
+/// Each side is build123d's curve through its points, in flats, two to
+/// each stretch between them, which keeps within a hundredth of a
+/// millimeter of it: brepkit takes the curves themselves for crossing at
+/// the middle, and each flat is a face to cut the skin with.
 fn spiral(r: f64, turns: f64, w: f64) -> Profile {
-    const FLATS: usize = 8;
+    const FLATS: usize = 2;
     let n = (24.0 * turns).round() as usize;
     let side = |off: f64| -> Vec<DVec2> {
         let points: Vec<DVec2> = (0..=n)
@@ -536,7 +537,7 @@ mod tests {
             for (s, area) in [-1.0, 1.0].into_iter().zip(areas) {
                 let got = eye(name, s).unwrap().area().unwrap();
                 // The spiral is in flats.
-                let near = if name == "dizzy" { 4e-3 } else { 2e-3 };
+                let near = if name == "dizzy" { 0.04 } else { 2e-3 };
                 assert!((got - area).abs() < near, "{name} {s}: {got} isn't {area}");
             }
         }
