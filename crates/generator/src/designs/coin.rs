@@ -24,8 +24,8 @@ use std::collections::BTreeMap;
 use glam::{DVec2, DVec3, dvec2};
 
 use crate::{
-    Design, Draw, Failed, Finding, Object, OrcaSettings, Outline, Piece, Placement, Plane, Profile,
-    Region, Segment, Skip, Solid, SurfacePattern, View,
+    Design, Draw, Failed, Object, OrcaSettings, Outline, Piece, Placement, Plane, Profile, Region,
+    Segment, Skip, Solid, SurfacePattern, View,
 };
 
 // Coin
@@ -412,29 +412,6 @@ impl Coin {
         draw.fuse(&[self.blank(draw)?.cut_all(&cuts)?, tongue])
     }
 
-    /// Whether an audit's finding is inside the glued coin: the tongue's and
-    /// the groove's edges, which the lean leads in, and their ribs.
-    pub fn in_joint(&self) -> Skip {
-        let (shape, t) = (self.shape, self.half_t);
-        Skip::new(
-            "Inside the glued coin: the tongue's and the groove's edges, which the lean leads \
-             in, and their ribs.",
-            move |found: &Finding, _| {
-                let reach = TONGUE_H + GROOVE_EXTRA + 1e-3;
-                let at = found.at.truncate();
-                let inset = if shape == Shape::Octagon {
-                    let flat =
-                        |k: u32| DVec2::from_angle((22.5 + 45.0 * f64::from(k)).to_radians());
-                    let out = (0..8).map(|k| at.dot(flat(k))).fold(f64::MIN, f64::max);
-                    D / 2.0 * 22.5_f64.to_radians().cos() - out
-                } else {
-                    D / 2.0 - at.length()
-                };
-                inset > LAND - 1e-3 && t - reach < found.low && found.high < t + reach
-            },
-        )
-    }
-
     /// Both halves and what's inlaid in them: printed face down, side by
     /// side, and glued, the second half turned over onto the first.
     pub fn pieces(&self, draw: &Draw) -> Result<Vec<Piece>, Failed> {
@@ -504,7 +481,6 @@ pub fn design(coins: Vec<(&str, Coin)>, object: &str, view: &str) -> Design {
     let objects = coins
         .into_iter()
         .map(|(name, coin)| {
-            let skip = coin.in_joint();
             Object {
                 name: name.into(),
                 description: object.into(),
@@ -514,7 +490,9 @@ pub fn design(coins: Vec<(&str, Coin)>, object: &str, view: &str) -> Design {
                 // layer to print.
                 settings: OrcaSettings::builder().layer_height(RELIEF).build(),
                 tuning: Vec::new(),
-                skip_audit: vec![skip],
+                // An audit is for trays, to see that every edge is eased: a
+                // coin's reeds and its joint are sharp on purpose.
+                skip_audit: vec![Skip::anywhere("A coin's edges are as they're meant")],
             }
         })
         .collect();

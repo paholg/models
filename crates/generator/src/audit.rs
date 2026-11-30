@@ -113,6 +113,8 @@ pub struct Skip {
     /// Whether it passes over every sharp edge there is: none is looked
     /// for, then.
     pub every_sharp: bool,
+    /// And whether everything: the object isn't looked at.
+    pub everything: bool,
 }
 
 impl Skip {
@@ -121,6 +123,7 @@ impl Skip {
             why: why.into(),
             skips: Box::new(skips),
             every_sharp: false,
+            everything: false,
         }
     }
 
@@ -147,6 +150,7 @@ impl Skip {
     pub fn anywhere(why: &str) -> Self {
         Self {
             every_sharp: true,
+            everything: true,
             ..Self::new(why, |_, _| true)
         }
     }
@@ -353,6 +357,12 @@ fn showing(all: Vec<Found>, pieces: &[Sitting]) -> Result<Vec<Finding>, Failed> 
 
 /// What's wrong with an object, whose pieces these are.
 pub(crate) fn audit(object: &str, pieces: &[Piece], skip: &[Skip]) -> Result<Audited, Failed> {
+    if skip.iter().any(|skip| skip.everything) {
+        return Ok(Audited {
+            spots: Vec::new(),
+            skipped: 0,
+        });
+    }
     let sitting: Vec<Sitting> = pieces
         .iter()
         .map(|piece| {

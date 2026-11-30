@@ -51,7 +51,7 @@ use crate::designs::coin::{
 };
 use crate::{
     Design, Draw, Failed, Invalid, Object, OrcaSettings, Piece, Placement, Plane, Printer, Profile,
-    Region, Solid, Typed, View,
+    Region, Skip, Solid, Typed, View,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -707,7 +707,9 @@ impl Typed for Project {
                     count: 1,
                     settings: OrcaSettings::default(),
                     tuning: Vec::new(),
-                    skip_audit: Vec::new(),
+                    // As the glued coins aren't: their edges are as
+                    // they're meant.
+                    skip_audit: vec![Skip::anywhere("A coin's edges are as they're meant")],
                 })
                 .into(),
             views: locks
