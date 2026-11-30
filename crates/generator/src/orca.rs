@@ -138,6 +138,11 @@ impl OrcaSettings {
             Level::Part,
             self.align_infill_direction_to_model.map(on),
         );
+        set(
+            "reduce_infill_retraction",
+            Level::Project,
+            self.reduce_infill_retraction.map(on),
+        );
         all
     }
 }
@@ -538,6 +543,7 @@ mod tests {
             .solid_infill_direction(122.0054)
             .bottom_layer_direction(90.0)
             .align_infill_direction_to_model(true)
+            .reduce_infill_retraction(false)
             .build()
             .listed();
         // One for each field but the pauses: a new one is to be listed, and
@@ -551,9 +557,10 @@ mod tests {
             solid_infill_direction: _,
             bottom_layer_direction: _,
             align_infill_direction_to_model: _,
+            reduce_infill_retraction: _,
             pauses: _,
         } = OrcaSettings::default();
-        assert_eq!(all.len(), 8);
+        assert_eq!(all.len(), 9);
         all
     }
 
@@ -569,6 +576,7 @@ mod tests {
             ("solid_infill_direction", "122.0054"),
             ("bottom_layer_direction", "90"),
             ("align_infill_direction_to_model", "1"),
+            ("reduce_infill_retraction", "0"),
         ];
         let expect: Vec<(&str, String)> = expect.map(|(k, v)| (k, v.to_string())).to_vec();
         assert_eq!(values, expect);

@@ -22,6 +22,8 @@ pub struct OrcaSettings {
     pub bottom_layer_direction: Option<f64>,
     /// Whether those lines turn with a part, when it's turned on the bed.
     pub align_infill_direction_to_model: Option<bool>,
+    /// Whether to travel across infill without retracting.
+    pub reduce_infill_retraction: Option<bool>,
     /// Heights to pause at, to put something in.
     #[builder(default)]
     pub pauses: Vec<f64>,
