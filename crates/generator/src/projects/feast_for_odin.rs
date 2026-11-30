@@ -41,16 +41,18 @@ use serde::Deserialize;
 use crate::designs::tray::CHAMFER_OUT;
 use crate::designs::tray::{block, carve, well};
 use crate::{
-    Design, Draw, Failed, Invalid, Object, OrcaSettings, Piece, Placement, Printer, Skip, Solid,
-    Typed, WallSequence,
+    Design, Draw, Failed, Invalid, Kind, Object, OrcaSettings, Piece, Placement, Printer, Skip,
+    Solid, Typed, WallSequence,
 };
 
 mod bins;
+mod buildings;
 mod fillers;
 mod open;
 mod stacks;
 
 use bins::{Bin, ICON_D, Icon, Row, Tray, coin, grid, icon_cuts, inlays, into_front, u_icon};
+use buildings::Buildings;
 use fillers::{FRAME_HALF_SIZE, frame_half, honeycomb};
 use open::open_tray;
 use stacks::{STRIPS_SIZE, boat_tray, strips_tray, vp_tray};
@@ -573,6 +575,16 @@ fn open_tray_settings() -> OrcaSettings {
         .build()
 }
 
+/// Over the square stack, at the back.
+fn upper() -> Placement {
+    back() * Placement::moved((BASE_H + TIER_H) * DVec3::Z)
+}
+
+/// The buildings' tray: turned, its low side at the end of the box.
+fn bld_at() -> Placement {
+    upper() * Placement::moved(BACK_Y * DVec3::Y) * Placement::turned(DVec3::Z, -90.0)
+}
+
 type Pieces = fn(&Draw, &Params) -> Result<Vec<Piece>, Failed>;
 type Body = fn(&Draw) -> Result<Solid, Failed>;
 
@@ -595,6 +607,7 @@ impl Typed for Project {
             field: String::new(),
             why,
         };
+        let bld_size = Buildings::new().size();
         for (name, size) in [
             ("half a", [half_a().x, HALF[1]]),
             ("half b", [half_b_x(), HALF[1]]),
@@ -607,6 +620,7 @@ impl Typed for Project {
             ("strips", STRIPS_SIZE),
             ("islands", ISLANDS_SIZE),
             ("setup buildings", SETUP_BLD),
+            ("buildings", [bld_size[0], bld_size[1]]),
             ("riser", RISER_SIZE),
             ("spacer", SPACER_SIZE),
             ("frame half", FRAME_HALF_SIZE),
@@ -615,6 +629,8 @@ impl Typed for Project {
                 return Err(wrong(format!("{name} is too big for the bed: {size:?}")));
             }
         }
+        let bld = Buildings::new();
+        bld.check().map_err(wrong)?;
         let filled = big();
         if (filled.rows[0]
             .bins
@@ -760,6 +776,59 @@ impl Typed for Project {
                         "The setup buildings, open".into(),
                         1,
                         single(setup_buildings_tray, "setup buildings", setup, back()),
+                    )
+                },
+                object(
+                    "buildings",
+                    "The in-game buildings, standing on an end wall".into(),
+                    1,
+                    Box::new({
+                        let color = game.clone();
+                        move |draw| {
+                            Ok(vec![
+                                Piece::builder()
+                                    .solid(Buildings::new().tray(draw)?)
+                                    .name("buildings")
+                                    .color(&color)
+                                    .at(bld_at())
+                                    // Standing on its end wall.
+                                    .place(Placement::turned(DVec3::Y, -90.0))
+                                    .build(),
+                            ])
+                        }
+                    }),
+                ),
+                Object {
+                    // In the box it's turned, its outside face at the low
+                    // end of y: the ribs end 2 to 3 mm from its inside one.
+                    skip_audit: vec![Skip::new(
+                        "The crush ribs' ends, cut on a slope to lead them in",
+                        |finding, bounds| {
+                            let from = finding.at.y - bounds[0].y - buildings::END_T;
+                            finding.kind == Kind::Sharp && (1.9..3.1).contains(&from)
+                        },
+                    )],
+                    ..object(
+                        "buildings_cap",
+                        "The buildings tray's other end wall, glued on".into(),
+                        1,
+                        Box::new({
+                            let color = game.clone();
+                            move |draw| {
+                                let down = Placement::moved(buildings::LENGTH * DVec3::Z)
+                                    * Placement::turned(DVec3::Y, 90.0);
+                                Ok(vec![
+                                    Piece::builder()
+                                        .solid(Buildings::new().cap(draw)?)
+                                        .name("cap")
+                                        .color(&color)
+                                        .at(bld_at())
+                                        // On its outside face.
+                                        .place(down)
+                                        .build(),
+                                ])
+                            }
+                        }),
                     )
                 },
                 object(

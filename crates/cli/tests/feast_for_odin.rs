@@ -91,3 +91,12 @@ fn the_open_trays_are_build123ds() {
     same("islands", 5e-3, &[("islands", "tan", 113235.194, [0.0, 0.0, 0.0, 142.5, 142.5, 23.75])]);
     same("setup_buildings", 5e-3, &[("setup buildings", "tan", 11516.707, [0.0, 0.0, 0.0, 142.5, 59.5, 14.7])]);
 }
+
+/// The tray is build123d's, 64878.717, less a nick along it where the back
+/// stack's ramp ends on the back wall, 0.0065 mm² across: see its section.
+#[test]
+#[rustfmt::skip]
+fn the_buildings_tray_is_build123ds() {
+    same("buildings", 5e-3, &[("buildings", "lightsteelblue", 64877.805, [-23.1394, 0.0, 0.0, 0.0, 142.5, 141.3])]);
+    same("buildings_cap", 5e-3, &[("cap", "lightsteelblue", 3919.438, [0.0, 0.0, 0.0, 23.1394, 142.5, 5.2])]);
+}
