@@ -2,12 +2,12 @@
 
 use std::collections::BTreeMap;
 
+use rayon::prelude::*;
+
 use serde_json::Value;
 
 use crate::slicer::{self, Laid};
-use crate::{
-    Draw, Failed, Invalid, Kernel, Object, Piece, Printer, Project, Solid, Spot, Tuning, View,
-};
+use crate::{Draw, Failed, Invalid, Kernel, Piece, Printer, Project, Solid, Spot, Tuning, View};
 use crate::{Fit, Printed, audit, fits};
 
 /// What to generate.
@@ -94,23 +94,59 @@ fn step(draw: &Draw, name: &str, pieces: &[Piece]) -> Result<File, Failed> {
     })
 }
 
-/// Draws what's asked for, in `kernel`, which holds this one design.
-pub fn generate(
+/// What came of drawing one object.
+struct Made {
+    name: String,
+    pieces: Vec<Piece>,
+    step: Option<File>,
+    laid: Option<Laid>,
+    spots: Vec<Spot>,
+    skipped: usize,
+    printed: Vec<Printed>,
+    tuning: Vec<Tuning>,
+}
+
+/// What came of arranging one view.
+struct Shown {
+    step: Option<File>,
+    fits: Vec<Fit>,
+}
+
+fn failed(name: &str) -> impl Fn(Failed) -> Error {
+    let name = name.to_string();
+    move |failed| Error::Failed {
+        name: name.clone(),
+        failed,
+    }
+}
+
+/// Draws what's asked for: each object in a kernel of its own, from
+/// `kernels`, on a thread of its own, as far as there are threads, and
+/// then each view likewise, with what it uses read into its kernel.
+///
+/// Each thread asks the project for its design again, so what a design
+/// holds needn't cross threads: nor can what one object's drawing keeps
+/// be there for another's.
+pub fn generate<K: Kernel + Send + 'static>(
     request: &Request,
-    kernel: impl Kernel + 'static,
-    progress: &dyn Fn(Progress),
+    kernels: impl Fn() -> K + Sync,
+    progress: &(dyn Fn(Progress) + Sync),
 ) -> Result<Generated, Error> {
-    let design = request.project.design(&request.params, &request.printer)?;
+    let designed = || request.project.design(&request.params, &request.printer);
+    let design = designed()?;
     let named = |name: &str| {
         request
             .only
             .as_ref()
             .is_none_or(|only| only.iter().any(|n| n == name))
     };
-    let views: Vec<&View> = design.views.iter().filter(|v| named(&v.name)).collect();
-    let wanted = |object: &Object| {
-        named(&object.name) || views.iter().any(|v| v.uses.contains(&object.name))
-    };
+    let views: Vec<usize> = (0..design.views.len())
+        .filter(|&i| named(&design.views[i].name))
+        .collect();
+    let used = |name: &String| views.iter().any(|&i| design.views[i].uses.contains(name));
+    let wanted: Vec<usize> = (0..design.objects.len())
+        .filter(|&i| named(&design.objects[i].name) || used(&design.objects[i].name))
+        .collect();
     // What's named is there, and what a view uses.
     let is_object = |name: &String| design.objects.iter().any(|o| &o.name == name);
     let is_view = |name: &String| design.views.iter().any(|v| &v.name == name);
@@ -122,50 +158,75 @@ pub fn generate(
         .or_else(|| {
             views
                 .iter()
-                .flat_map(|v| &v.uses)
+                .flat_map(|&i| &design.views[i].uses)
                 .find(|&name| !is_object(name))
         });
     if let Some(name) = missing {
         return Err(Error::Unknown(name.clone()));
     }
 
-    let draw = Draw::new(kernel);
+    let want = request.want;
+    let object = |design: &mut Result<crate::Design, Invalid>, &i: &usize| {
+        let design = design.as_ref().map_err(Clone::clone)?;
+        let object = &design.objects[i];
+        let name = &object.name;
+        let failed = failed(name);
+        progress(Progress::Drawing { name: name.clone() });
+        let draw = Draw::new(kernels());
+        let pieces = (object.draw)(&draw).map_err(&failed)?;
+        let step = match want.step {
+            true => Some(step(&draw, name, &pieces).map_err(&failed)?),
+            false => None,
+        };
+        let laid = match want.orca {
+            true => Some(Laid::new(&draw, design, object, &pieces).map_err(&failed)?),
+            false => None,
+        };
+        let (spots, skipped) = match want.audit {
+            true => {
+                let audited = audit::audit(name, &pieces, &object.skip_audit).map_err(&failed)?;
+                (audited.spots, audited.skipped)
+            }
+            false => (Vec::new(), 0),
+        };
+        let printed = match want.printing {
+            true => fits::printed(name, &pieces).map_err(&failed)?,
+            false => Vec::new(),
+        };
+        progress(Progress::Drawn { name: name.clone() });
+        Ok::<_, Error>(Made {
+            name: name.clone(),
+            pieces,
+            step,
+            laid,
+            spots,
+            skipped,
+            printed,
+            tuning: object.tuning.clone(),
+        })
+    };
+    // In the design's order, however they're done.
+    let made: Vec<Made> = wanted
+        .par_iter()
+        .map_init(designed, object)
+        .collect::<Result<_, _>>()?;
+
     let mut generated = Generated {
         tuning: design.tuning.clone(),
         ..Generated::default()
     };
-    let failed = |name: &str| {
-        let name = name.to_string();
-        move |failed| Error::Failed { name, failed }
-    };
     let mut drawn: BTreeMap<String, Vec<Piece>> = BTreeMap::new();
     let mut laid = Vec::new();
-    for object in design.objects.iter().filter(|o| wanted(o)) {
-        let name = &object.name;
-        progress(Progress::Drawing { name: name.clone() });
-        let pieces = (object.draw)(&draw).map_err(failed(name))?;
-        if request.want.step {
-            let file = step(&draw, name, &pieces).map_err(failed(name))?;
-            generated.files.push(file);
-        }
-        if request.want.orca {
-            let one = Laid::new(&draw, &design, object, &pieces).map_err(failed(name))?;
-            laid.push(one);
-        }
-        if request.want.audit {
-            let audited = audit::audit(name, &pieces, &object.skip_audit).map_err(failed(name))?;
-            generated.spots.extend(audited.spots);
-            generated.skipped += audited.skipped;
-        }
-        if request.want.printing {
-            let printed = fits::printed(name, &pieces).map_err(failed(name))?;
-            generated.printed.extend(printed);
-        }
-        generated.tuning.extend(object.tuning.iter().cloned());
-        drawn.insert(name.clone(), pieces);
-        progress(Progress::Drawn { name: name.clone() });
+    for made in made {
+        generated.files.extend(made.step);
+        laid.extend(made.laid);
+        generated.spots.extend(made.spots);
+        generated.skipped += made.skipped;
+        generated.printed.extend(made.printed);
+        generated.tuning.extend(made.tuning);
+        drawn.insert(made.name, made.pieces);
     }
-    if request.want.orca {
+    if want.orca {
         // The plates, unless some of what goes on them wasn't drawn.
         let on_plates = design.plates.iter().flatten();
         let plates = on_plates.clone().all(|name| drawn.contains_key(name));
@@ -173,19 +234,49 @@ pub fn generate(
         generated.files.extend(files);
         generated.warnings.extend(warnings);
     }
-    for view in views {
+
+    let view = |design: &mut Result<crate::Design, Invalid>, &i: &usize| {
+        let design = design.as_ref().map_err(Clone::clone)?;
+        let view: &View = &design.views[i];
         let name = &view.name;
+        let failed = failed(name);
         progress(Progress::Drawing { name: name.clone() });
-        let pieces = (view.arrange)(&draw, &drawn).map_err(failed(name))?;
-        if request.want.step {
-            let file = step(&draw, name, &pieces).map_err(failed(name))?;
-            generated.files.push(file);
+        // What it uses, each piece read into its own kernel from the one
+        // that drew it.
+        let draw = Draw::new(kernels());
+        let mut own: BTreeMap<String, Vec<Piece>> = BTreeMap::new();
+        for used in &view.uses {
+            let pieces = drawn[used].iter().map(|piece| {
+                let solid = draw.load(&piece.solid.dump()?)?;
+                Ok(Piece {
+                    solid,
+                    ..piece.clone()
+                })
+            });
+            own.insert(
+                used.clone(),
+                pieces.collect::<Result<_, _>>().map_err(&failed)?,
+            );
         }
-        if request.want.fits {
-            let fits = fits::fits(name, &pieces).map_err(failed(name))?;
-            generated.fits.extend(fits);
-        }
+        let pieces = (view.arrange)(&draw, &own).map_err(&failed)?;
+        let step = match want.step {
+            true => Some(step(&draw, name, &pieces).map_err(&failed)?),
+            false => None,
+        };
+        let fits = match want.fits {
+            true => fits::fits(name, &pieces).map_err(&failed)?,
+            false => Vec::new(),
+        };
         progress(Progress::Drawn { name: name.clone() });
+        Ok::<_, Error>(Shown { step, fits })
+    };
+    let shown: Vec<Shown> = views
+        .par_iter()
+        .map_init(designed, view)
+        .collect::<Result<_, _>>()?;
+    for shown in shown {
+        generated.files.extend(shown.step);
+        generated.fits.extend(shown.fits);
     }
     Ok(generated)
 }

@@ -25,7 +25,7 @@
 
 use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use glam::{DAffine3, DVec3};
 use zip::write::SimpleFileOptions;
@@ -185,7 +185,7 @@ impl OrcaSettings {
 pub(crate) struct Part {
     pub name: String,
     /// In its object. One mesh may be many parts': it's written once.
-    pub mesh: Rc<Mesh>,
+    pub mesh: Arc<Mesh>,
     /// The filament it prints in, from 1.
     pub filament: u32,
     /// Settings of `Level::Part` only.
@@ -274,12 +274,12 @@ struct Numbered<'a> {
 fn number(project: &Project) -> Vec<Numbered<'_>> {
     let mut next = 1;
     let mut all = Vec::new();
-    let mut seen: Vec<(&Rc<Mesh>, u32)> = Vec::new();
+    let mut seen: Vec<(&Arc<Mesh>, u32)> = Vec::new();
     for (plate, on_it) in project.plates.iter().enumerate() {
         for object in &on_it.objects {
             let mut meshes = Vec::new();
             for part in &object.parts {
-                match seen.iter().find(|(mesh, _)| Rc::ptr_eq(mesh, &part.mesh)) {
+                match seen.iter().find(|(mesh, _)| Arc::ptr_eq(mesh, &part.mesh)) {
                     Some(&(_, id)) => meshes.push((id, false)),
                     None => {
                         seen.push((&part.mesh, next));
@@ -676,7 +676,7 @@ mod tests {
 
     #[test]
     fn a_shared_mesh_is_written_once_and_every_id_is_its_own() {
-        let mesh = Rc::new(Mesh {
+        let mesh = Arc::new(Mesh {
             points: vec![DVec3::ZERO, DVec3::X, DVec3::Y, DVec3::Z],
             triangles: vec![[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]],
         });

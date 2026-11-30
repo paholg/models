@@ -1,8 +1,7 @@
 //! What projects draw with: solids that know their kernel.
 
-use std::cell::RefCell;
 use std::fmt;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use glam::{DVec2, DVec3};
 
@@ -11,7 +10,15 @@ use crate::{
     SolidId,
 };
 
-type Shared = Rc<RefCell<dyn Kernel>>;
+/// A kernel, behind a lock: a solid may be drawn on one thread and read on
+/// another, though one kernel does one thing at a time.
+type Shared = Arc<Mutex<dyn Kernel + Send>>;
+
+/// The kernel, to ask one thing of. Whatever panicked with it held left
+/// it as it was before what it was asked.
+fn held(kernel: &Shared) -> MutexGuard<'_, dyn Kernel + Send + 'static> {
+    kernel.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// What an object's `draw` is given, to make its solids with.
 #[derive(Clone)]
@@ -35,9 +42,9 @@ impl fmt::Debug for Solid {
 
 impl Draw {
     /// For a design: its solids all go in this one kernel.
-    pub fn new(kernel: impl Kernel + 'static) -> Self {
+    pub fn new(kernel: impl Kernel + Send + 'static) -> Self {
         Self {
-            kernel: Rc::new(RefCell::new(kernel)),
+            kernel: Arc::new(Mutex::new(kernel)),
         }
     }
 
@@ -48,30 +55,37 @@ impl Draw {
         }
     }
 
+    /// A solid another kernel of this kind drew, from [`Solid::dump`]: the
+    /// same, in this one.
+    pub fn load(&self, dump: &[u8]) -> Result<Solid, Failed> {
+        let id = held(&self.kernel).load(dump)?;
+        Ok(self.solid(id))
+    }
+
     /// A profile, extruded `depth` along its plane's normal.
     pub fn extrude(&self, profile: &Placed, depth: f64) -> Result<Solid, Failed> {
-        let id = self.kernel.borrow_mut().extrude(profile, depth)?;
+        let id = held(&self.kernel).extrude(profile, depth)?;
         Ok(self.solid(id))
     }
 
     /// Through outlines of lines and arcs, alike in how many sides each has
     /// and which are arcs, joined side to side.
     pub fn loft(&self, sections: &[Placed]) -> Result<Solid, Failed> {
-        let id = self.kernel.borrow_mut().loft(sections)?;
+        let id = held(&self.kernel).loft(sections)?;
         Ok(self.solid(id))
     }
 
     /// A solid of flat triangles, each three of the points, counter-
     /// clockwise seen from outside it.
     pub fn facets(&self, points: &[DVec3], triangles: &[[u32; 3]]) -> Result<Solid, Failed> {
-        let id = self.kernel.borrow_mut().facets(points, triangles)?;
+        let id = held(&self.kernel).facets(points, triangles)?;
         Ok(self.solid(id))
     }
 
     /// Smoothly through sections, each all in one and with as many corners
     /// as the rest: and on to `apex`, where it closes to a point.
     pub fn skin(&self, sections: &[Placed], apex: Option<DVec3>) -> Result<Solid, Failed> {
-        let id = self.kernel.borrow_mut().skin(sections, apex)?;
+        let id = held(&self.kernel).skin(sections, apex)?;
         Ok(self.solid(id))
     }
 
@@ -85,10 +99,7 @@ impl Draw {
         along: DVec3,
         degrees: f64,
     ) -> Result<Solid, Failed> {
-        let id = self
-            .kernel
-            .borrow_mut()
-            .revolve(profile, origin, along, degrees)?;
+        let id = held(&self.kernel).revolve(profile, origin, along, degrees)?;
         Ok(self.solid(id))
     }
 
@@ -197,7 +208,7 @@ impl Draw {
     /// One solid of several.
     pub fn fuse(&self, solids: &[Solid]) -> Result<Solid, Failed> {
         let ids: Vec<SolidId> = solids.iter().map(|s| s.id).collect();
-        let id = self.kernel.borrow_mut().fuse(&ids)?;
+        let id = held(&self.kernel).fuse(&ids)?;
         Ok(self.solid(id))
     }
 }
@@ -205,13 +216,13 @@ impl Draw {
 impl Draw {
     /// Triangles within `tolerance` of a solid.
     pub(crate) fn mesh(&self, solid: &Solid, tolerance: f64) -> Result<Mesh, Failed> {
-        self.kernel.borrow().mesh(solid.id, tolerance)
+        held(&self.kernel).mesh(solid.id, tolerance)
     }
 
     /// A STEP file of these.
     pub(crate) fn step(&self, solids: &[Solid]) -> Result<Vec<u8>, Failed> {
         let ids: Vec<SolidId> = solids.iter().map(|s| s.id).collect();
-        self.kernel.borrow().step(&ids)
+        held(&self.kernel).step(&ids)
     }
 }
 
@@ -234,27 +245,27 @@ impl Solid {
     /// Less all of them, at once.
     pub fn cut_all(&self, tools: &[Solid]) -> Result<Solid, Failed> {
         let tools: Vec<SolidId> = tools.iter().map(|s| s.id).collect();
-        let id = self.kernel.borrow_mut().cut(self.id, &tools)?;
+        let id = held(&self.kernel).cut(self.id, &tools)?;
         Ok(self.made(id))
     }
 
     pub fn fuse(&self, other: &Solid) -> Result<Solid, Failed> {
-        let id = self.kernel.borrow_mut().fuse(&[self.id, other.id])?;
+        let id = held(&self.kernel).fuse(&[self.id, other.id])?;
         Ok(self.made(id))
     }
 
     /// What the two share.
     pub fn common(&self, other: &Solid) -> Result<Solid, Failed> {
-        let id = self.kernel.borrow_mut().common(self.id, other.id)?;
+        let id = held(&self.kernel).common(self.id, other.id)?;
         Ok(self.made(id))
     }
 
     pub fn edges(&self) -> Result<Vec<Edge>, Failed> {
-        self.kernel.borrow().edges(self.id)
+        held(&self.kernel).edges(self.id)
     }
 
     pub fn faces(&self) -> Result<Vec<Face>, Failed> {
-        self.kernel.borrow().faces(self.id)
+        held(&self.kernel).faces(self.id)
     }
 
     /// The edges `pick` takes, chamfered.
@@ -265,10 +276,7 @@ impl Solid {
             .filter(|e| pick(e))
             .map(|e| e.id)
             .collect();
-        let id = self
-            .kernel
-            .borrow_mut()
-            .chamfer(self.id, &edges, distance)?;
+        let id = held(&self.kernel).chamfer(self.id, &edges, distance)?;
         Ok(self.made(id))
     }
 
@@ -280,47 +288,53 @@ impl Solid {
             .filter(|e| pick(e))
             .map(|e| e.id)
             .collect();
-        let id = self.kernel.borrow_mut().fillet(self.id, &edges, radius)?;
+        let id = held(&self.kernel).fillet(self.id, &edges, radius)?;
         Ok(self.made(id))
     }
 
     /// The same, `by` times its size, about a point.
     pub fn scaled(&self, by: f64, about: DVec3) -> Result<Solid, Failed> {
-        let id = self.kernel.borrow_mut().scaled(self.id, by, about)?;
+        let id = held(&self.kernel).scaled(self.id, by, about)?;
         Ok(self.made(id))
     }
 
     /// A copy, placed.
     pub fn placed(&self, by: &Placement) -> Result<Solid, Failed> {
-        let id = self.kernel.borrow_mut().placed(self.id, by)?;
+        let id = held(&self.kernel).placed(self.id, by)?;
         Ok(self.made(id))
+    }
+
+    /// It, exactly, for a kernel of the same kind to [`Draw::load`]: one on
+    /// another thread, say.
+    pub fn dump(&self) -> Result<Vec<u8>, Failed> {
+        held(&self.kernel).dump(self.id)
     }
 
     /// Triangles within `tolerance` of it: for showing it, or where its exact
     /// measure is slow to take.
     pub fn mesh(&self, tolerance: f64) -> Result<Mesh, Failed> {
-        self.kernel.borrow().mesh(self.id, tolerance)
+        held(&self.kernel).mesh(self.id, tolerance)
     }
 
     /// Where each of these points is of it: on it, if within `tolerance` of
     /// its surface.
     pub fn sides(&self, points: &[DVec3], tolerance: f64) -> Result<Vec<Side>, Failed> {
-        self.kernel.borrow().sides(self.id, points, tolerance)
+        held(&self.kernel).sides(self.id, points, tolerance)
     }
 
     /// How far it is from another at their nearest, and where: a point of
     /// each. Nothing, for two that touch or overlap.
     pub fn apart(&self, other: &Solid) -> Result<(f64, [DVec3; 2]), Failed> {
-        self.kernel.borrow().apart(self.id, other.id)
+        held(&self.kernel).apart(self.id, other.id)
     }
 
     /// The corners of the box round it, without its volume, which may be
     /// slow to take.
     pub fn bounds(&self) -> Result<[DVec3; 2], Failed> {
-        self.kernel.borrow().bounds(self.id)
+        held(&self.kernel).bounds(self.id)
     }
 
     pub fn measure(&self) -> Result<Measure, Failed> {
-        self.kernel.borrow().measure(self.id)
+        held(&self.kernel).measure(self.id)
     }
 }

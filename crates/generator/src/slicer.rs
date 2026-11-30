@@ -2,7 +2,7 @@
 //! the bed, and one of the design's plates.
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use glam::{DAffine3, DMat3, DVec3};
 
@@ -38,7 +38,7 @@ struct Group {
 
 struct Part {
     name: String,
-    mesh: Rc<Mesh>,
+    mesh: Arc<Mesh>,
     color: String,
     settings: Vec<Setting>,
 }
@@ -98,7 +98,7 @@ impl Laid {
             }
             let part = Part {
                 name: piece.name.clone(),
-                mesh: Rc::new(mesh),
+                mesh: Arc::new(mesh),
                 color: piece.color.clone(),
                 settings: own,
             };

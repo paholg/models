@@ -528,6 +528,7 @@ dependencies = [
  "fontdb",
  "glam",
  "kurbo",
+ "rayon",
  "schemars",
  "serde",
  "serde_json",

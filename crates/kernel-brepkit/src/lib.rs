@@ -13,6 +13,7 @@ use std::fmt::Display;
 
 use brepkit_check::classify::{ClassifyOptions, PointClassification, SolidClassifier};
 use brepkit_heal::upgrade::unify_same_domain::{UnifyOptions, unify_same_domain};
+use brepkit_io::arena_io::{deserialize_solid, serialize_solid};
 use brepkit_math::mat::Mat4;
 use brepkit_operations::OperationsError;
 use brepkit_operations::blend_ops::fillet_v2;
@@ -284,6 +285,33 @@ impl Kernel for Brepkit {
         let made = brepkit_io::stl::import::import_mesh(&mut self.topo, &mesh, 1e-7)
             .map_err(|e| failed(doing, e))?;
         self.keep_checked(doing, made)
+    }
+
+    fn dump(&self, solid: SolidId) -> Result<Vec<u8>, Failed> {
+        let doing = "dump";
+        let kept = self.kept(doing, solid)?;
+        let of = |made| serialize_solid(&self.topo, made).map_err(|e| failed(doing, e));
+        // As a boolean left it, and then, if it's another, with its faces
+        // merged: how long the first is, the first, and the other.
+        let cut = of(kept.cut)?;
+        let mut dump = (cut.len() as u64).to_le_bytes().to_vec();
+        dump.extend(cut);
+        if kept.whole != kept.cut {
+            dump.extend(of(kept.whole)?);
+        }
+        Ok(dump)
+    }
+
+    fn load(&mut self, dump: &[u8]) -> Result<SolidId, Failed> {
+        let doing = "load";
+        let cut_off = || failed(doing, "the dump is cut off");
+        let (long, rest) = dump.split_first_chunk::<8>().ok_or_else(cut_off)?;
+        let long = usize::try_from(u64::from_le_bytes(*long)).map_err(|_| cut_off())?;
+        let (cut, whole) = rest.split_at_checked(long).ok_or_else(cut_off)?;
+        let mut of = |bytes| deserialize_solid(bytes, &mut self.topo).map_err(|e| failed(doing, e));
+        let cut = of(cut)?;
+        let whole = if whole.is_empty() { cut } else { of(whole)? };
+        Ok(self.keep(Kept { cut, whole }))
     }
 
     fn scaled(&mut self, solid: SolidId, by: f64, about: DVec3) -> Result<SolidId, Failed> {

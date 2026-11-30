@@ -212,7 +212,7 @@ impl Generate {
                 eprintln!("{:7.2} s  {name}", start.elapsed().as_secs_f64());
             }
         };
-        let generated = match generate(&request, Brepkit::new(), &progress) {
+        let generated = match generate(&request, Brepkit::new, &progress) {
             Ok(generated) => generated,
             // What was asked for is wrong: say so as any bad argument is.
             Err(error @ (Error::Invalid(_) | Error::Unknown(_))) => {

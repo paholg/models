@@ -212,4 +212,11 @@ pub trait Kernel {
 
     /// A STEP file of these solids, each as it is: they needn't touch.
     fn step(&self, solids: &[SolidId]) -> Result<Vec<u8>, Failed>;
+
+    /// A solid exactly, to the last bit, as only a kernel of this kind
+    /// need read: for `load`, in another of them.
+    fn dump(&self, solid: SolidId) -> Result<Vec<u8>, Failed>;
+
+    /// What a kernel of this kind dumped, in this one.
+    fn load(&mut self, dump: &[u8]) -> Result<SolidId, Failed>;
 }

@@ -32,9 +32,9 @@ fn request(params: Value, only: Option<&[&str]>) -> Request<'static> {
 
 #[test]
 fn it_generates_a_step_file_of_each() {
-    let heard = std::cell::RefCell::new(Vec::new());
-    let progress = |p| heard.borrow_mut().push(p);
-    let made = generate(&request(Value::Null, None), Brepkit::new(), &progress).unwrap();
+    let heard = std::sync::Mutex::new(Vec::new());
+    let progress = |p| heard.lock().unwrap().push(p);
+    let made = generate(&request(Value::Null, None), Brepkit::new, &progress).unwrap();
     let names: Vec<&str> = made.files.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(names, ["panels.step", "assembly.step"]);
     for file in &made.files {
@@ -42,8 +42,9 @@ fn it_generates_a_step_file_of_each() {
     }
     assert_eq!(made.tuning.len(), 4);
     let drawn = |name: &str| Progress::Drawn { name: name.into() };
-    assert!(heard.borrow().contains(&drawn("panels")));
-    assert_eq!(heard.borrow().last(), Some(&drawn("assembly")));
+    let heard = heard.into_inner().unwrap();
+    assert!(heard.contains(&drawn("panels")));
+    assert_eq!(heard.last(), Some(&drawn("assembly")));
 }
 
 #[test]
@@ -51,21 +52,17 @@ fn a_view_takes_its_objects_and_an_object_goes_alone() {
     let quiet = |_| {};
     let made = generate(
         &request(Value::Null, Some(&["panels"])),
-        Brepkit::new(),
+        Brepkit::new,
         &quiet,
     );
     assert_eq!(made.unwrap().files.len(), 1);
     let made = generate(
         &request(Value::Null, Some(&["assembly"])),
-        Brepkit::new(),
+        Brepkit::new,
         &quiet,
     );
     assert_eq!(made.unwrap().files.len(), 2);
-    let made = generate(
-        &request(Value::Null, Some(&["lid"])),
-        Brepkit::new(),
-        &quiet,
-    );
+    let made = generate(&request(Value::Null, Some(&["lid"])), Brepkit::new, &quiet);
     assert!(matches!(made, Err(Error::Unknown(name)) if name == "lid"));
 }
 
@@ -77,7 +74,7 @@ fn what_cant_be_a_box_names_the_measure() {
         (json!({"sleeve": [40, 92.5]}), "sleeve"),
         (json!({"magnets": {"cover": "thin"}}), "magnets.cover"),
     ] {
-        match generate(&request(params, None), Brepkit::new(), &|_| {}) {
+        match generate(&request(params, None), Brepkit::new, &|_| {}) {
             Err(Error::Invalid(invalid)) => assert_eq!(invalid.field, field),
             other => panic!("{field}: {:?}", other.map(|made| made.files.len())),
         }
@@ -139,7 +136,7 @@ fn the_default_box_is_build123ds() {
 fn it_generates_a_slicer_project_of_each_object_and_of_the_plates() {
     let mut request = request(Value::Null, None);
     request.want.orca = true;
-    let made = generate(&request, Brepkit::new(), &|_| {}).unwrap();
+    let made = generate(&request, Brepkit::new, &|_| {}).unwrap();
     let names: Vec<&str> = made.files.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(
         names,
@@ -150,7 +147,7 @@ fn it_generates_a_slicer_project_of_each_object_and_of_the_plates() {
     // Without all that goes on them, no plates.
     request.only = Some(vec!["panels".into()]);
     assert_eq!(
-        generate(&request, Brepkit::new(), &|_| {})
+        generate(&request, Brepkit::new, &|_| {})
             .unwrap()
             .files
             .len(),

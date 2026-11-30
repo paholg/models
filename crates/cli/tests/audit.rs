@@ -181,7 +181,7 @@ fn audited(name: &str) -> generator::Generated {
             ..Outputs::default()
         },
     };
-    generate(&request, Brepkit::new(), &|_| {}).unwrap()
+    generate(&request, Brepkit::new, &|_| {}).unwrap()
 }
 
 #[test]
