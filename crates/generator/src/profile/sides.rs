@@ -126,13 +126,19 @@ fn spread(outline: &Outline, by: f64) -> Result<Outline, String> {
     }
     // Each corner: where its two sides now cross, or straight out from it
     // where one runs on into the next.
-    let corner = |i: usize| {
-        let (before, after) = (curves[(i + n - 1) % n], curves[i % n]);
-        let (was, out) = (corners[i % n], before.1[1]);
-        let smooth = out.perp_dot(after.1[0]).abs() < 1e-6;
-        let crossed = (!smooth).then(|| crossing(before.0, after.0, was + by * out));
-        crossed.flatten().unwrap_or(was + by * out)
-    };
+    let mut moved = Vec::new();
+    for i in 0..n {
+        let (before, after) = (curves[(i + n - 1) % n], curves[i]);
+        let (was, out) = (corners[i], before.1[1]);
+        let straight = was + by * out;
+        if out.perp_dot(after.1[0]).abs() < 1e-6 {
+            moved.push(straight);
+            continue;
+        }
+        let crossed = crossing(before.0, after.0, straight);
+        moved.push(crossed.ok_or_else(|| format!("the sides at {was} no longer meet"))?);
+    }
+    let corner = |i: usize| moved[i % n];
     let segments = outline
         .segments
         .iter()
@@ -267,8 +273,8 @@ impl Profile {
 
     /// Grown by `by`, or shrunk by a negative one, each side moved and
     /// every corner kept, sharp ones sharp: the same sides, for a loft from
-    /// one to the other. Of lines and arcs, and by no more than leaves each
-    /// side some length.
+    /// one to the other. Of lines and arcs, by no more than leaves each
+    /// side some length, and its neighbors still meeting.
     pub fn spread(&self, by: f64) -> Result<Profile, Failed> {
         let failed = |why: String| Failed {
             doing: "spread",

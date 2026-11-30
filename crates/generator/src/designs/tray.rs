@@ -570,14 +570,16 @@ pub fn carve(body: Solid, cuts: &[Solid]) -> Result<Solid, Failed> {
 /// normal points to, or for a `way` of -1, the other. The outline grown by
 /// c, drawn in closing to the outline itself c in. It starts a little
 /// outside the face, so as to cross it rather than lie on it. Each side
-/// leans in, and it goes round each corner that sticks out.
+/// leans in, and they meet corner to corner.
 pub fn flare(draw: &Draw, face: &Profile, c: f64, plane: Plane, way: f64) -> Result<Solid, Failed> {
-    flared(draw, face, c, plane, way, None)
+    flared(draw, face, c, plane, way, None, false)
 }
 
-/// How round a flare takes an outline's sharp corners to be: so that it
-/// goes round one, as a cone, where a kernel's loft wants an arc at both
-/// ends of it.
+/// How round a slot's flare takes its opening's sharp corners to be, to
+/// go round them as a cone, where a kernel's loft wants an arc at both ends
+/// of it: where its round-over ends, an arc and a line moved apart don't
+/// meet. Those corners are outside the part: in it, so small a cone would
+/// be a sliver.
 const FLARE_CORNER: f64 = 1e-3;
 
 /// A flare, of no more than is `within` a shape on its face, which cuts
@@ -590,9 +592,10 @@ pub fn flare_within(
     way: f64,
     within: &Profile,
 ) -> Result<Solid, Failed> {
-    flared(draw, face, c, plane, way, Some(within))
+    flared(draw, face, c, plane, way, Some(within), false)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn flared(
     draw: &Draw,
     face: &Profile,
@@ -600,6 +603,7 @@ fn flared(
     plane: Plane,
     way: f64,
     within: Option<&Profile>,
+    round: bool,
 ) -> Result<Solid, Failed> {
     let out = 0.5;
     let at = |shape: &Profile, along: f64| {
@@ -608,9 +612,14 @@ fn flared(
             ..plane
         })
     };
-    let face = face.offset(-FLARE_CORNER)?.offset(FLARE_CORNER)?;
-    let mut wide = face.spread(c + out)?;
-    let mut narrow = face;
+    // Each side leaning in to its corners: or going round them, each
+    // rounded a hair.
+    let mut narrow = if round {
+        face.offset(-FLARE_CORNER)?.offset(FLARE_CORNER)?
+    } else {
+        face.clone()
+    };
+    let mut wide = narrow.spread(c + out)?;
     if let Some(within) = within {
         wide = wide.intersection(within)?;
         narrow = narrow.intersection(within)?;
@@ -742,7 +751,15 @@ impl Slot {
         let mut out = Vec::new();
         for &(d, way) in &self.outside {
             let plane = self.plane(d, way);
-            out.push(flare(draw, &self.opening, CHAMFER_OUT, plane, 1.0)?);
+            out.push(flared(
+                draw,
+                &self.opening,
+                CHAMFER_OUT,
+                plane,
+                1.0,
+                None,
+                true,
+            )?);
         }
         let [low, high] = self.opening.bounds();
         for &(d, way, floor) in &self.inside {
@@ -759,6 +776,7 @@ impl Slot {
                 plane,
                 1.0,
                 Some(&above),
+                true,
             )?);
         }
         if self.through {
@@ -832,7 +850,7 @@ pub fn notch_chamfered(
     let mut cuts = vec![
         draw.up(&plan, -1.0, 1.0 + floor + FILLET_R)?,
         flare(draw, &plan, CHAMFER_OUT, level(0.0), 1.0)?,
-        flared(draw, &plan, RIM_C, level(floor), -1.0, Some(&inner))?,
+        flared(draw, &plan, RIM_C, level(floor), -1.0, Some(&inner), false)?,
     ];
     for (x, way) in [(0.0, 1.0), (length, -1.0)] {
         let section = Profile::polygon_wound(&[

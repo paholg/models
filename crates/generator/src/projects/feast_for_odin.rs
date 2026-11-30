@@ -32,6 +32,7 @@
 //! vikings and the fillers, which don't. Icons are inlaid in a color of
 //! their own.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use glam::{DVec2, DVec3, dvec2, dvec3};
@@ -42,19 +43,23 @@ use crate::designs::tray::CHAMFER_OUT;
 use crate::designs::tray::{block, carve, well};
 use crate::{
     Design, Draw, Failed, Invalid, Kind, Object, OrcaSettings, Piece, Placement, Printer, Skip,
-    Solid, Typed, WallSequence,
+    Solid, Typed, View, WallSequence,
 };
 
 mod bins;
 mod buildings;
+mod decks;
 mod fillers;
 mod open;
+mod special;
 mod stacks;
 
 use bins::{Bin, ICON_D, Icon, Row, Tray, coin, grid, icon_cuts, inlays, into_front, u_icon};
 use buildings::Buildings;
-use fillers::{FRAME_HALF_SIZE, frame_half, honeycomb};
+use decks::deck_tray;
+use fillers::{ACTION_BOARD, FRAME_HALF_SIZE, PLAYER_BOARD, frame_half, honeycomb};
 use open::open_tray;
+use special::{special_forge, special_others};
 use stacks::{STRIPS_SIZE, boat_tray, strips_tray, vp_tray};
 
 // Box
@@ -427,9 +432,18 @@ fn setup_buildings_tray(draw: &Draw) -> Result<Solid, Failed> {
     )
 }
 
-/// The special tiles' boards' height: their floor, the drop under a tile's
-/// end, and the tile.
-const SPECIAL_H: f64 = 0.8 + 2.2 + TILE_T;
+/// The special tiles' boards: floor under the drops, where a tile's end
+/// tips down; the rest of the board is thicker.
+const SPECIAL_FLOOR: f64 = 0.8;
+/// How far a pocket's floor drops under the ends of its tile.
+const TILT_D: f64 = 2.2;
+/// Their height: that floor, the drop, and the tile, which sits flush.
+const SPECIAL_H: f64 = SPECIAL_FLOOR + TILT_D + TILE_T;
+
+/// The other boards: the round overview, and the action board's layers'
+/// widths, the last the biggest.
+const OVERVIEW: [f64; 2] = [224.0, 96.0];
+const ACTION_WIDTHS: [f64; 3] = [134.0, 162.0, ACTION_BOARD[1]];
 
 /// All of it, and the lid can close.
 const TOTAL_H: f64 = RULEBOOKS[2] + BOARD_STACK_H + HALF_H + SPECIAL_H + ZONE_H;
@@ -443,6 +457,10 @@ pub struct Params {
     pub game: String,
     pub setup: String,
     pub icons: String,
+    /// The special boards' pocket floors'.
+    pub pocket_floor: String,
+    /// The forge board's icon's jaws and rock: its handles are the icons'.
+    pub forge: String,
 }
 
 impl Default for Params {
@@ -451,6 +469,8 @@ impl Default for Params {
             game: "lightsteelblue".into(),
             setup: "tan".into(),
             icons: "black".into(),
+            pocket_floor: "darkslategray".into(),
+            forge: "darkorange".into(),
         }
     }
 }
@@ -543,6 +563,39 @@ fn big_pieces(draw: &Draw, colors: &Params) -> Result<Vec<Piece>, Failed> {
     ))
 }
 
+fn special_piece(solid: Solid, name: &str, color: &str, group: &str) -> Piece {
+    Piece::builder()
+        .solid(solid)
+        .name(name)
+        .color(color)
+        .parent(group)
+        .build()
+}
+
+fn special_forge_pieces(draw: &Draw, colors: &Params) -> Result<Vec<Piece>, Failed> {
+    let [body, floors, handles, jaws] = special_forge(draw)?;
+    let group = "forge board";
+    let mut floors = special_piece(floors, "forge pocket floors", &colors.pocket_floor, group);
+    floors.several = true;
+    Ok(vec![
+        special_piece(body, "forge board panel", &colors.game, group),
+        floors,
+        special_piece(handles, "tongs' handles", &colors.icons, group),
+        special_piece(jaws, "tongs' jaws and rock", &colors.forge, group),
+    ])
+}
+
+fn special_others_pieces(draw: &Draw, colors: &Params) -> Result<Vec<Piece>, Failed> {
+    let [body, floors] = special_others(draw)?;
+    let group = "others board";
+    let mut floors = special_piece(floors, "others pocket floors", &colors.pocket_floor, group);
+    floors.several = true;
+    Ok(vec![
+        special_piece(body, "others board panel", &colors.game, group),
+        floors,
+    ])
+}
+
 // Where each object sits in the box, from the box's corner, bottom up: 1,
 // the boards, in their frame, and the rulebooks on them; 2, the half trays,
 // one behind the other; 3, the special boards; 4 to 6, the columns' bottom,
@@ -554,6 +607,17 @@ fn corner() -> Placement {
 
 fn halves_at() -> Placement {
     corner() * Placement::moved((BOARD_STACK_H + RULEBOOKS[2]) * DVec3::Z)
+}
+
+/// Turned half round: the forge board at the right, its icon at the back.
+fn special_at() -> Placement {
+    corner()
+        * Placement::moved(dvec3(
+            INNER[0],
+            INNER[1],
+            BOARD_STACK_H + RULEBOOKS[2] + HALF_H,
+        ))
+        * Placement::turned(DVec3::Z, 180.0)
 }
 
 fn base() -> Placement {
@@ -585,6 +649,99 @@ fn bld_at() -> Placement {
     upper() * Placement::moved(BACK_Y * DVec3::Y) * Placement::turned(DVec3::Z, -90.0)
 }
 
+/// The boards, bottom to top, one `CARD_T` layer each, within the box.
+/// Smallest at the bottom, the player boards, the biggest, on top: so the
+/// frame can be thick round the small ones, under the player boards' edges.
+fn board_stack(draw: &Draw) -> Result<Vec<Piece>, Failed> {
+    let mut layers = vec![(OVERVIEW, "round overview".to_string(), "wheat")];
+    for (i, w) in ACTION_WIDTHS.into_iter().enumerate() {
+        layers.push((
+            [ACTION_BOARD[0], w],
+            format!("action board {}", i + 1),
+            "tan",
+        ));
+    }
+    for i in 1..=4 {
+        layers.push((PLAYER_BOARD, format!("player board {i}"), "burlywood"));
+    }
+    let mut out = Vec::new();
+    for (i, ([x, y], name, color)) in layers.into_iter().enumerate() {
+        let (x0, y0) = ((BOX[0] - x) / 2.0, (BOX[1] - y) / 2.0);
+        let z = i as f64 * CARD_T;
+        let board = draw.block(dvec3(x0, y0, z), dvec3(x0 + x, y0 + y, z + CARD_T - 0.1))?;
+        out.push(
+            Piece::builder()
+                .solid(board)
+                .name(name)
+                .color(color)
+                .build(),
+        );
+    }
+    Ok(out)
+}
+
+/// The insert in the box, with the boards and the rulebooks. Each thing of
+/// several pieces is a group, and nothing groups those: the objects printed
+/// twice twice, the second half trays behind the first, and the second
+/// frame half the first turned half round the box's middle.
+fn assembly(
+    draw: &Draw,
+    objects: &BTreeMap<String, Vec<Piece>>,
+    names: &[String],
+) -> Result<Vec<Piece>, Failed> {
+    // Another of them: moved by `by` in the box, they and their group named
+    // with `suffix`.
+    let again = |name: &str, by: Placement, suffix: &str| -> Vec<Piece> {
+        let mut pieces = objects[name].clone();
+        for piece in &mut pieces {
+            piece.at = by * piece.at;
+            piece.name += suffix;
+            if !piece.parent.is_empty() {
+                piece.parent += suffix;
+            }
+        }
+        pieces
+    };
+    let middle = dvec3(BOX[0] / 2.0, BOX[1] / 2.0, 0.0);
+    let turned =
+        Placement::moved(middle) * Placement::turned(DVec3::Z, 180.0) * Placement::moved(-middle);
+    let behind = Placement::moved(HALF[1] * DVec3::Y);
+    let (x0, y0) = ((BOX[0] - RULEBOOKS[0]) / 2.0, (BOX[1] - RULEBOOKS[1]) / 2.0);
+    let z = BOARD_STACK_H;
+    let books = draw.block(
+        dvec3(x0, y0, z),
+        dvec3(x0 + RULEBOOKS[0], y0 + RULEBOOKS[1], z + RULEBOOKS[2]),
+    )?;
+    let mut all = again("frame_half", Placement::IDENTITY, " 1");
+    all.extend(again("frame_half", turned, " 2"));
+    all.extend(board_stack(draw)?);
+    all.push(
+        Piece::builder()
+            .solid(books)
+            .name("rulebooks")
+            .color("ivory")
+            .build(),
+    );
+    for (by, suffix) in [(Placement::IDENTITY, " 1"), (behind, " 2")] {
+        all.extend(again("half_a", by, suffix));
+        all.extend(again("half_b", by, suffix));
+    }
+    for name in names {
+        if ["frame_half", "half_a", "half_b"].contains(&name.as_str()) {
+            continue;
+        }
+        for piece in &objects[name] {
+            let mut piece = piece.clone();
+            // The cap is glued on: one thing with its tray.
+            if name.starts_with("buildings") {
+                piece.parent = "buildings tray".into();
+            }
+            all.push(piece);
+        }
+    }
+    Ok(all)
+}
+
 type Pieces = fn(&Draw, &Params) -> Result<Vec<Piece>, Failed>;
 type Body = fn(&Draw) -> Result<Solid, Failed>;
 
@@ -608,6 +765,9 @@ impl Typed for Project {
             why,
         };
         let bld_size = Buildings::new().size();
+        let failed = |failed: Failed| wrong(failed.to_string());
+        let forge_size = special::forge_size().map_err(failed)?;
+        let others_size = special::others_size().map_err(failed)?;
         for (name, size) in [
             ("half a", [half_a().x, HALF[1]]),
             ("half b", [half_b_x(), HALF[1]]),
@@ -621,6 +781,8 @@ impl Typed for Project {
             ("islands", ISLANDS_SIZE),
             ("setup buildings", SETUP_BLD),
             ("buildings", [bld_size[0], bld_size[1]]),
+            ("special forge", forge_size),
+            ("special others", others_size),
             ("riser", RISER_SIZE),
             ("spacer", SPACER_SIZE),
             ("frame half", FRAME_HALF_SIZE),
@@ -707,6 +869,28 @@ impl Typed for Project {
             };
         let (game, setup) = (&params.game, &params.setup);
         let beside = |x: f64, y: f64, z: f64| Placement::moved(dvec3(x, y, z));
+        // Turned, each deck running along x, its front at the high end.
+        let deck = |i: usize, name: &str, description: &str, piece: &'static str, color: &str| {
+            let length = DECK_LEN[i];
+            let end: f64 = DECK_LEN[..=i].iter().sum();
+            let at = base() * beside(end, 0.0, BASE_H) * Placement::turned(DVec3::Z, 90.0);
+            let color = color.to_string();
+            object(
+                name,
+                description.into(),
+                1,
+                Box::new(move |draw| {
+                    Ok(vec![
+                        Piece::builder()
+                            .solid(deck_tray(draw, length)?)
+                            .name(piece)
+                            .color(&color)
+                            .at(at)
+                            .build(),
+                    ])
+                }),
+            )
+        };
         // Its cells' rims, which only the outside's chamfer.
         let cells = || {
             vec![
@@ -714,193 +898,258 @@ impl Typed for Project {
                 Skip::on_bottom("Its cells' rims"),
             ]
         };
-        Ok(Design {
-            objects: vec![
-                object(
-                    "half_a",
-                    said("Half a tray of goods tiles", &[half_a()]),
-                    2,
-                    placed(half_a_pieces, halves_at()),
+        let objects = vec![
+            object(
+                "half_a",
+                said("Half a tray of goods tiles", &[half_a()]),
+                2,
+                placed(half_a_pieces, halves_at()),
+            ),
+            object(
+                "half_b",
+                said(
+                    "The rest of a half tray, and its money",
+                    &[half_b_tiles(), money()],
                 ),
-                object(
-                    "half_b",
-                    said(
-                        "The rest of a half tray, and its money",
-                        &[half_b_tiles(), money()],
-                    ),
-                    2,
-                    placed(half_b_pieces, halves_at() * beside(half_a().x, 0.0, 0.0)),
-                ),
-                object(
-                    "big",
-                    said("Big tiles and animals", &[big()]),
+                2,
+                placed(half_b_pieces, halves_at() * beside(half_a().x, 0.0, 0.0)),
+            ),
+            object(
+                "big",
+                said("Big tiles and animals", &[big()]),
+                1,
+                placed(big_pieces, back() * beside(ISLANDS_SIZE[0], 0.0, DEEP_H)),
+            ),
+            object(
+                "boats",
+                "The boat market".into(),
+                1,
+                single(boat_tray, "boats", game, base() * beside(DECKS_X, 0.0, 0.0)),
+            ),
+            object(
+                "vp",
+                "VP and penalty tokens, and the 2x5 money".into(),
+                1,
+                single(vp_tray, "vp", game, base() * beside(DECKS_X, 0.0, BOAT_H)),
+            ),
+            object(
+                "strips",
+                "The mountain strips".into(),
+                1,
+                single(strips_tray, "strips", setup, base()),
+            ),
+            Object {
+                settings: open_tray_settings(),
+                ..object(
+                    "islands",
+                    "The islands, open".into(),
                     1,
-                    placed(big_pieces, back() * beside(ISLANDS_SIZE[0], 0.0, DEEP_H)),
-                ),
-                object(
-                    "boats",
-                    "The boat market".into(),
-                    1,
-                    single(boat_tray, "boats", game, base() * beside(DECKS_X, 0.0, 0.0)),
-                ),
-                object(
-                    "vp",
-                    "VP and penalty tokens, and the 2x5 money".into(),
-                    1,
-                    single(vp_tray, "vp", game, base() * beside(DECKS_X, 0.0, BOAT_H)),
-                ),
-                object(
-                    "strips",
-                    "The mountain strips".into(),
-                    1,
-                    single(strips_tray, "strips", setup, base()),
-                ),
-                Object {
-                    settings: open_tray_settings(),
-                    ..object(
+                    single(
+                        islands_tray,
                         "islands",
-                        "The islands, open".into(),
-                        1,
-                        single(
-                            islands_tray,
-                            "islands",
-                            setup,
-                            back() * beside(0.0, 0.0, BASE_H),
-                        ),
-                    )
-                },
-                Object {
-                    settings: open_tray_settings(),
-                    ..object(
-                        "setup_buildings",
-                        "The setup buildings, open".into(),
-                        1,
-                        single(setup_buildings_tray, "setup buildings", setup, back()),
-                    )
-                },
-                object(
-                    "buildings",
-                    "The in-game buildings, standing on an end wall".into(),
+                        setup,
+                        back() * beside(0.0, 0.0, BASE_H),
+                    ),
+                )
+            },
+            Object {
+                settings: open_tray_settings(),
+                ..object(
+                    "setup_buildings",
+                    "The setup buildings, open".into(),
+                    1,
+                    single(setup_buildings_tray, "setup buildings", setup, back()),
+                )
+            },
+            object(
+                "buildings",
+                "The in-game buildings, standing on an end wall".into(),
+                1,
+                Box::new({
+                    let color = game.clone();
+                    move |draw| {
+                        Ok(vec![
+                            Piece::builder()
+                                .solid(Buildings::new().tray(draw)?)
+                                .name("buildings")
+                                .color(&color)
+                                .at(bld_at())
+                                // Standing on its end wall.
+                                .place(Placement::turned(DVec3::Y, -90.0))
+                                .build(),
+                        ])
+                    }
+                }),
+            ),
+            Object {
+                // In the box it's turned, its outside face at the low
+                // end of y: the ribs end 2 to 3 mm from its inside one.
+                skip_audit: vec![Skip::new(
+                    "The crush ribs' ends, cut on a slope to lead them in",
+                    |finding, bounds| {
+                        let from = finding.at.y - bounds[0].y - buildings::END_T;
+                        finding.kind == Kind::Sharp && (1.9..3.1).contains(&from)
+                    },
+                )],
+                ..object(
+                    "buildings_cap",
+                    "The buildings tray's other end wall, glued on".into(),
                     1,
                     Box::new({
                         let color = game.clone();
                         move |draw| {
+                            let down = Placement::moved(buildings::LENGTH * DVec3::Z)
+                                * Placement::turned(DVec3::Y, 90.0);
                             Ok(vec![
                                 Piece::builder()
-                                    .solid(Buildings::new().tray(draw)?)
-                                    .name("buildings")
+                                    .solid(Buildings::new().cap(draw)?)
+                                    .name("cap")
                                     .color(&color)
                                     .at(bld_at())
-                                    // Standing on its end wall.
-                                    .place(Placement::turned(DVec3::Y, -90.0))
+                                    // On its outside face.
+                                    .place(down)
                                     .build(),
                             ])
                         }
                     }),
+                )
+            },
+            object(
+                "special_forge",
+                "The forge's special tiles".into(),
+                1,
+                placed(special_forge_pieces, special_at()),
+            ),
+            object(
+                "special_others",
+                "The other special tiles".into(),
+                1,
+                placed(
+                    special_others_pieces,
+                    special_at() * beside(forge_size[0], 0.0, 0.0),
                 ),
-                Object {
-                    // In the box it's turned, its outside face at the low
-                    // end of y: the ribs end 2 to 3 mm from its inside one.
-                    skip_audit: vec![Skip::new(
-                        "The crush ribs' ends, cut on a slope to lead them in",
-                        |finding, bounds| {
-                            let from = finding.at.y - bounds[0].y - buildings::END_T;
-                            finding.kind == Kind::Sharp && (1.9..3.1).contains(&from)
-                        },
-                    )],
-                    ..object(
-                        "buildings_cap",
-                        "The buildings tray's other end wall, glued on".into(),
-                        1,
-                        Box::new({
-                            let color = game.clone();
-                            move |draw| {
-                                let down = Placement::moved(buildings::LENGTH * DVec3::Z)
-                                    * Placement::turned(DVec3::Y, 90.0);
-                                Ok(vec![
-                                    Piece::builder()
-                                        .solid(Buildings::new().cap(draw)?)
-                                        .name("cap")
-                                        .color(&color)
-                                        .at(bld_at())
-                                        // On its outside face.
-                                        .place(down)
-                                        .build(),
-                                ])
-                            }
-                        }),
-                    )
-                },
-                object(
+            ),
+            deck(
+                0,
+                "deck_setup",
+                "The setup occupation cards",
+                "setup occupations tray",
+                setup,
+            ),
+            deck(
+                1,
+                "deck_occupations",
+                "The in-game occupation cards",
+                "occupations tray",
+                game,
+            ),
+            deck(2, "deck_weapons", "The weapon cards", "weapons tray", game),
+            object(
+                "vikings",
+                said("The vikings", &[vikings()]),
+                1,
+                single(
+                    |draw| vikings().body(draw),
                     "vikings",
-                    said("The vikings", &[vikings()]),
-                    1,
-                    single(
-                        |draw| vikings().body(draw),
-                        "vikings",
-                        setup,
-                        back() * beside(ISLANDS_SIZE[0], 0.0, 0.0),
-                    ),
+                    setup,
+                    back() * beside(ISLANDS_SIZE[0], 0.0, 0.0),
                 ),
-                object(
+            ),
+            object(
+                "wood",
+                said("Ore, stone and wood", &[wood()]),
+                1,
+                single(
+                    |draw| wood().body(draw),
                     "wood",
-                    said("Ore, stone and wood", &[wood()]),
-                    1,
-                    single(
-                        |draw| wood().body(draw),
-                        "wood",
-                        game,
-                        back() * beside(ISLANDS_SIZE[0] + VIKINGS_SIZE[0], 0.0, 0.0),
-                    ),
+                    game,
+                    back() * beside(ISLANDS_SIZE[0] + VIKINGS_SIZE[0], 0.0, 0.0),
                 ),
-                object(
+            ),
+            object(
+                "misc",
+                said("The moose, the dice and the cube", &[misc()]),
+                1,
+                single(
+                    |draw| misc().body(draw),
                     "misc",
-                    said("The moose, the dice and the cube", &[misc()]),
+                    setup,
+                    base() * beside(DECKS_X, BOAT_SIZE[1], 0.0),
+                ),
+            ),
+            Object {
+                skip_audit: cells(),
+                ..object(
+                    "riser",
+                    "Under the islands, behind the setup buildings".into(),
                     1,
                     single(
-                        |draw| misc().body(draw),
-                        "misc",
-                        setup,
-                        base() * beside(DECKS_X, BOAT_SIZE[1], 0.0),
-                    ),
-                ),
-                Object {
-                    skip_audit: cells(),
-                    ..object(
+                        |draw| honeycomb(draw, RISER_SIZE, BASE_H, false),
                         "riser",
-                        "Under the islands, behind the setup buildings".into(),
-                        1,
-                        single(
-                            |draw| honeycomb(draw, RISER_SIZE, BASE_H, false),
-                            "riser",
-                            setup,
-                            back() * beside(0.0, SETUP_BLD[1], 0.0),
-                        ),
-                    )
-                },
-                Object {
-                    skip_audit: cells(),
-                    ..object(
+                        setup,
+                        back() * beside(0.0, SETUP_BLD[1], 0.0),
+                    ),
+                )
+            },
+            Object {
+                skip_audit: cells(),
+                ..object(
+                    "spacer",
+                    "Beside the VP tray".into(),
+                    1,
+                    // Narrow, so its cells are turned: their walls
+                    // cross it.
+                    single(
+                        |draw| honeycomb(draw, SPACER_SIZE, VP_H, true),
                         "spacer",
-                        "Beside the VP tray".into(),
-                        1,
-                        // Narrow, so its cells are turned: their walls
-                        // cross it.
-                        single(
-                            |draw| honeycomb(draw, SPACER_SIZE, VP_H, true),
-                            "spacer",
-                            setup,
-                            base() * beside(DECKS_X + VP_SIZE[0], 0.0, BOAT_H),
-                        ),
-                    )
-                },
-                object(
-                    "frame_half",
-                    "Round the boards".into(),
-                    2,
-                    single(frame_half, "frame half", setup, corner()),
-                ),
-            ],
+                        setup,
+                        base() * beside(DECKS_X + VP_SIZE[0], 0.0, BOAT_H),
+                    ),
+                )
+            },
+            object(
+                "frame_half",
+                "Round the boards".into(),
+                2,
+                single(frame_half, "frame half", setup, corner()),
+            ),
+        ];
+        let names: Vec<String> = objects.iter().map(|object| object.name.clone()).collect();
+        Ok(Design {
+            objects,
+            views: vec![View {
+                name: "assembly".into(),
+                description: "In the box".into(),
+                uses: names.iter().map(|name| name.to_string()).collect(),
+                arrange: Box::new(move |draw, objects| assembly(draw, objects, &names)),
+            }],
+            // A line per set of filaments.
+            plates: [
+                &["frame_half"][..],
+                &["half_a", "half_b", "big"],
+                &[
+                    "setup_buildings",
+                    "misc",
+                    "strips",
+                    "riser",
+                    "spacer",
+                    "deck_setup",
+                    "islands",
+                    "vikings",
+                ],
+                &["special_forge", "special_others"],
+                &[
+                    "buildings",
+                    "buildings_cap",
+                    "wood",
+                    "boats",
+                    "vp",
+                    "deck_occupations",
+                    "deck_weapons",
+                ],
+            ]
+            .map(|plate| plate.iter().map(|name| name.to_string()).collect())
+            .to_vec(),
             // Across a slot cut down to the bed Orca travels without
             // retracting, after infill and inner walls, and leaves a thread
             // each time. The pinch slots go down that far to reach the

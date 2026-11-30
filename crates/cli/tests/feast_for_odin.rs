@@ -100,3 +100,32 @@ fn the_buildings_tray_is_build123ds() {
     same("buildings", 5e-3, &[("buildings", "lightsteelblue", 64877.805, [-23.1394, 0.0, 0.0, 0.0, 142.5, 141.3])]);
     same("buildings_cap", 5e-3, &[("cap", "lightsteelblue", 3919.438, [0.0, 0.0, 0.0, 23.1394, 142.5, 5.2])]);
 }
+
+/// Each step of a board is build123d's: its pockets, their rims, its icon.
+/// But its panels are 75835.416 and 171472.327, a tenth and seven tenths
+/// more: a board's blank is, before anything is cut from it, as build123d
+/// measures the hull of four circles it's drawn as. Here it's what a
+/// rectangle with corners rounded by 45 comes to, to ten places. The
+/// floors, in many solids, are meshed to measure them.
+#[test]
+#[rustfmt::skip]
+fn the_special_boards_are_build123ds_but_for_their_blanks() {
+    same("special_forge", 0.05, &[
+        ("forge board panel", "lightsteelblue", 75835.303, [0.0, 0.0, 0.0, 90.0, 216.5, 5.25]),
+        ("forge pocket floors", "darkslategray", 2376.205, [9.75, 52.5, 0.4, 76.05, 194.8, 3.0]),
+        ("tongs' handles", "black", 94.053, [40.039, 22.7347, 4.65, 61.0, 41.7042, 5.25]),
+        ("tongs' jaws and rock", "darkorange", 61.967, [29.0, 14.2958, 4.65, 43.5873, 28.0817, 5.25]),
+    ]);
+    same("special_others", 0.05, &[
+        ("others board panel", "lightsteelblue", 171471.596, [0.0, 0.0, 0.0, 214.5, 216.5, 5.25]),
+        ("others pocket floors", "darkslategray", 9004.389, [10.5, 10.5, 0.4, 196.8, 204.3, 3.0]),
+    ]);
+}
+
+#[test]
+#[rustfmt::skip]
+fn the_card_trays_are_build123ds() {
+    same("deck_setup", 5e-3, &[("setup occupations tray", "tan", 14615.077, [0.0, 0.0, 0.0, 74.0, 52.5, 46.6])]);
+    same("deck_occupations", 5e-3, &[("occupations tray", "lightsteelblue", 23277.261, [0.0, 0.0, 0.0, 74.0, 105.0, 46.6])]);
+    same("deck_weapons", 5e-3, &[("weapons tray", "lightsteelblue", 14615.077, [0.0, 0.0, 0.0, 74.0, 52.5, 46.6])]);
+}

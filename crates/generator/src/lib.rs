@@ -36,7 +36,7 @@ pub use profile::{Outline, Placed, Profile, Region, Segment};
 pub use project::{Invalid, Project, Typed};
 pub use settings::{OrcaSettings, SurfacePattern, Tuning, WallGenerator, WallSequence};
 pub use solid::{Draw, Solid};
-pub use svg::svg;
+pub use svg::{svg, svg_path};
 pub use text::{FontStyle, text, text_on_line};
 
 /// Every project there is, for a front-end to list and pick from.

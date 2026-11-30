@@ -13,20 +13,29 @@ use crate::fill::{Rule, filled};
 /// A path's subpaths are taken not to cross each other. Strokes, clips and
 /// text aren't read.
 pub fn svg(text: &str) -> Result<Profile, String> {
+    drawn(text, None)
+}
+
+/// The same, of the one path with this id.
+pub fn svg_path(text: &str, id: &str) -> Result<Profile, String> {
+    drawn(text, Some(id))
+}
+
+fn drawn(text: &str, id: Option<&str>) -> Result<Profile, String> {
     let tree = Tree::from_str(text, &Options::default()).map_err(|e| e.to_string())?;
     let mut paths = Vec::new();
-    gather(tree.root(), &mut paths);
+    gather(tree.root(), id, &mut paths);
     filled(&paths)?.ok_or_else(|| "it has no filled paths".into())
 }
 
-/// Every filled path, y up, and its rule.
-fn gather(group: &Group, paths: &mut Vec<(BezPath, Rule)>) {
+/// Every filled path, or the one with this id, y up, and its rule.
+fn gather(group: &Group, id: Option<&str>, paths: &mut Vec<(BezPath, Rule)>) {
     for node in group.children() {
         match node {
-            Node::Group(inner) => gather(inner, paths),
+            Node::Group(inner) => gather(inner, id, paths),
             Node::Path(path) => {
                 let Some(fill) = path.fill() else { continue };
-                if !path.is_visible() {
+                if !path.is_visible() || id.is_some_and(|id| path.id() != id) {
                     continue;
                 }
                 let by = path.abs_transform();
