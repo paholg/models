@@ -60,6 +60,15 @@ impl Draw {
         Ok(self.solid(id))
     }
 
+    /// A profile in x and y, drawn up from `z0`.
+    pub fn up(&self, profile: &Profile, z0: f64, height: f64) -> Result<Solid, Failed> {
+        let plane = Plane {
+            origin: z0 * DVec3::Z,
+            ..Plane::XY
+        };
+        self.extrude(&profile.clone().on(plane), height)
+    }
+
     /// A box, corner to corner.
     pub fn block(&self, lo: DVec3, hi: DVec3) -> Result<Solid, Failed> {
         let corners = [(lo.x, lo.y), (hi.x, lo.y), (hi.x, hi.y), (lo.x, hi.y)];

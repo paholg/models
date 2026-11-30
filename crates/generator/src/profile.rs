@@ -95,6 +95,42 @@ impl Profile {
         }
     }
 
+    /// A rectangle about `center`, its corners rounded to `radius`.
+    pub fn rounded_rectangle(center: DVec2, size: DVec2, radius: f64) -> Self {
+        let half = size / 2.0 - DVec2::splat(radius);
+        // Each corner's arc, from the bottom right round: its center, and
+        // which ways it's entered and left.
+        let corners = [
+            (DVec2::new(1.0, -1.0), -DVec2::Y, DVec2::X),
+            (DVec2::new(1.0, 1.0), DVec2::X, DVec2::Y),
+            (DVec2::new(-1.0, 1.0), DVec2::Y, -DVec2::X),
+            (DVec2::new(-1.0, -1.0), -DVec2::X, -DVec2::Y),
+        ];
+        let at = |(corner, from, to): (DVec2, DVec2, DVec2)| {
+            let middle = center + corner * half;
+            (middle, middle + radius * from, middle + radius * to)
+        };
+        let start = at(corners[0]).1;
+        let mut segments = Vec::new();
+        for (i, corner) in corners.into_iter().enumerate() {
+            let (middle, _, to) = at(corner);
+            segments.push(Segment::Arc {
+                to,
+                center: middle,
+                clockwise: false,
+            });
+            segments.push(Segment::Line {
+                to: at(corners[(i + 1) % 4]).1,
+            });
+        }
+        Self {
+            regions: vec![Region {
+                outline: Outline { start, segments },
+                holes: Vec::new(),
+            }],
+        }
+    }
+
     /// Round, as two arcs.
     pub fn circle(center: DVec2, radius: f64) -> Self {
         let (start, across) = (center + radius * DVec2::X, center - radius * DVec2::X);
