@@ -4,6 +4,10 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     # OrcaSlicer's source, at the version of orca-slicer below: for looking up settings
     # and for its bundled profiles. Not built.
     orca-source = {
@@ -17,12 +21,23 @@
       flake-utils,
       nixpkgs,
       orca-source,
+      rust-overlay,
       ...
     }:
     flake-utils.lib.eachDefaultSystem (
       system:
       let
-        pkgs = import nixpkgs { inherit system; };
+        overlays = [ (import rust-overlay) ];
+        pkgs = import nixpkgs { inherit system overlays; };
+
+        # For crates/, with the target the generator is to run in a browser as.
+        rust = pkgs.rust-bin.stable.latest.default.override {
+          extensions = [
+            "rust-analyzer"
+            "rust-src"
+          ];
+          targets = [ "wasm32-unknown-unknown" ];
+        };
 
         # nixpkgs is still on 2.4.2, and building 2.5 from source needs new
         # dependencies that aren't packaged yet, so wrap the upstream AppImage.
@@ -126,6 +141,9 @@
           packages =
             with pkgs;
             [
+              cargo-edit
+              cargo-machete
+              cargo-nextest
               freecad
               # Turns the SVGs `just shots` draws into PNGs.
               imagemagick
@@ -142,6 +160,7 @@
             ++ [
               f
               orca-slicer
+              rust
               uv
             ];
 
