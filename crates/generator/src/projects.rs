@@ -3,3 +3,4 @@
 pub mod card_box;
 pub mod card_box_fits;
 pub mod fox_in_the_forest_box;
+pub mod jenga_box;

@@ -4,7 +4,11 @@ use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
 
-use crate::{Edge, Face, Failed, Kernel, Measure, Mesh, Placed, Placement, SolidId};
+use glam::{DVec2, DVec3};
+
+use crate::{
+    Edge, Face, Failed, Kernel, Measure, Mesh, Placed, Placement, Plane, Profile, SolidId,
+};
 
 type Shared = Rc<RefCell<dyn Kernel>>;
 
@@ -54,6 +58,21 @@ impl Draw {
     pub fn loft(&self, sections: &[Placed]) -> Result<Solid, Failed> {
         let id = self.kernel.borrow_mut().loft(sections)?;
         Ok(self.solid(id))
+    }
+
+    /// A box, corner to corner.
+    pub fn block(&self, lo: DVec3, hi: DVec3) -> Result<Solid, Failed> {
+        let corners = [(lo.x, lo.y), (hi.x, lo.y), (hi.x, hi.y), (lo.x, hi.y)];
+        self.prism(&corners.map(DVec2::from), lo.z, hi.z)
+    }
+
+    /// A polygon in x and y, wound either way, from `z0` up to `z1`.
+    pub fn prism(&self, points: &[DVec2], z0: f64, z1: f64) -> Result<Solid, Failed> {
+        let plane = Plane {
+            origin: z0 * DVec3::Z,
+            ..Plane::XY
+        };
+        self.extrude(&Profile::polygon_wound(points).0.on(plane), z1 - z0)
     }
 
     /// One solid of several.

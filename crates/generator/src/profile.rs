@@ -82,6 +82,19 @@ impl Profile {
         }
     }
 
+    /// Straight sides through these points, wound either way; and whether
+    /// they were clockwise, and so are turned about here.
+    pub fn polygon_wound(points: &[DVec2]) -> (Self, bool) {
+        let next = points.iter().cycle().skip(1);
+        let area: f64 = points.iter().zip(next).map(|(a, b)| a.perp_dot(*b)).sum();
+        if area < 0.0 {
+            let turned: Vec<DVec2> = points.iter().rev().copied().collect();
+            (Self::polygon(&turned), true)
+        } else {
+            (Self::polygon(points), false)
+        }
+    }
+
     /// Round, as two arcs.
     pub fn circle(center: DVec2, radius: f64) -> Self {
         let (start, across) = (center + radius * DVec2::X, center - radius * DVec2::X);
