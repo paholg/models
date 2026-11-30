@@ -28,7 +28,13 @@
 //! thickness: glue one of each pair in flipped. A trapezoid key on each
 //! wall's seam locates the lid.
 //!
-//! This is python/designs/card_box.py's box, less its art.
+//! Art is inlaid in the front, the back and the top: each a list of layers,
+//! in the face's frame as it reads from outside, x to the right and y up.
+//! The front's and the back's are from the box's middle and the floor; the
+//! top's is from its center, its y toward the back. Each layer is a piece of
+//! its own, `art_depth` deep, less the layers after it.
+//!
+//! This is python/designs/card_box.py's box.
 //!
 //! `seam_test` and `magnet_test` are its fits, to try before printing one.
 
@@ -211,6 +217,23 @@ impl Magnets {
     }
 }
 
+/// One layer of a face's inlay, in the face's frame.
+#[derive(Debug, Clone, PartialEq, bon::Builder)]
+pub struct Art {
+    /// Its piece's.
+    #[builder(into)]
+    pub name: String,
+    #[builder(into)]
+    pub color: String,
+    pub shape: Profile,
+    /// Its bottom surface pattern, or none for its panel's lines, turned by
+    /// `turn`.
+    pub pattern: Option<SurfacePattern>,
+    /// Degrees counter-clockwise from outside.
+    #[builder(default)]
+    pub turn: f64,
+}
+
 /// A card box, as a value: its measures, all in millimeters.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -225,6 +248,16 @@ pub struct CardBox {
     pub color: String,
     /// The lid's, or none for the body's.
     pub lid_color: String,
+    /// The front's art, the body's part of it: a project's to draw.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub front: Vec<Art>,
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub back: Vec<Art>,
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub top: Vec<Art>,
     /// The sides, floor and top.
     pub wall_thickness: f64,
     /// The seam's drop from back to front.
@@ -241,6 +274,8 @@ pub struct CardBox {
     pub glue_break: f64,
     /// The chamfer on the end of a panel in a rabbet.
     pub relief: f64,
+    /// How deep art is inlaid.
+    pub art_depth: f64,
     pub magnets: Magnets,
     /// The seam's keys: their width at the base.
     pub key_width: f64,
@@ -259,6 +294,9 @@ impl Default for CardBox {
             margin: [2.0, 0.0, 2.0],
             color: "forestgreen".into(),
             lid_color: String::new(),
+            front: Vec::new(),
+            back: Vec::new(),
+            top: Vec::new(),
             wall_thickness: 2.04,
             seam_drop: 25.0,
             lid_back_height: 14.0,
@@ -267,6 +305,7 @@ impl Default for CardBox {
             mitre: 1.0,
             glue_break: 0.32,
             relief: 0.24,
+            art_depth: 0.6,
             magnets: Magnets::default(),
             key_width: 14.0,
             key_height: 2.5,
@@ -497,23 +536,21 @@ impl CardBox {
         at * moved(size.x / 2.0, 0.0, if panel.above { LID_GAP } else { 0.0 })
     }
 
-    /// Concentric on the floor, which no one sees. The rest in lines: up the
-    /// box on the front and back, across it on the top, and along the seam
-    /// on the sides.
-    fn panel_settings(&self, panel: Panel) -> OrcaSettings {
-        let along = match panel.face {
-            Face::Floor => {
-                return OrcaSettings::builder()
-                    .bottom_surface_pattern(SurfacePattern::Concentric)
-                    .build();
-            }
+    /// Monotonic lines: up the box on the front and back, across it on the
+    /// top, and along the seam on the sides, turned by `turn` degrees,
+    /// counter-clockwise from outside.
+    fn lines(&self, face: Face, turn: f64) -> OrcaSettings {
+        let along = match face {
             Face::Front | Face::Back => DVec3::Z,
-            Face::Top => DVec3::X,
+            Face::Top | Face::Floor => DVec3::X,
             Face::Left | Face::Right => {
                 DVec3::new(0.0, 1.0, self.seam_drop / self.cavity().y).normalize()
             }
         };
-        let on_bed = self.flat(panel).turns(along);
+        let (sin, cos) = turn.to_radians().sin_cos();
+        let along = along * cos + face.outward().cross(along) * sin;
+        let body = Panel { face, above: false };
+        let on_bed = self.flat(body).turns(along);
         let angle = on_bed.y.atan2(on_bed.x).to_degrees().rem_euclid(180.0);
         OrcaSettings::builder()
             .bottom_surface_pattern(SurfacePattern::Monotonic)
@@ -521,13 +558,63 @@ impl CardBox {
             .build()
     }
 
+    /// Concentric on the floor, which no one sees; the rest in lines.
+    fn panel_settings(&self, panel: Panel) -> OrcaSettings {
+        if panel.face == Face::Floor {
+            return OrcaSettings::builder()
+                .bottom_surface_pattern(SurfacePattern::Concentric)
+                .build();
+        }
+        self.lines(panel.face, 0.0)
+    }
+
+    fn art_settings(&self, face: Face, art: &Art) -> OrcaSettings {
+        match art.pattern {
+            Some(pattern) => OrcaSettings::builder()
+                .bottom_surface_pattern(pattern)
+                .build(),
+            None => self.lines(face, art.turn),
+        }
+    }
+
+    /// A panel's art: the body's front's and back's, and the top's.
+    fn layers(&self, panel: Panel) -> &[Art] {
+        match (panel.face, panel.above) {
+            (Face::Front, false) => &self.front,
+            (Face::Back, false) => &self.back,
+            (Face::Top, _) => &self.top,
+            _ => &[],
+        }
+    }
+
+    /// A face's art's frame, as it reads from outside.
+    fn art_plane(&self, face: Face) -> Plane {
+        let size = self.size();
+        match face {
+            Face::Back => Plane {
+                origin: size.y * DVec3::Y,
+                x: -DVec3::X,
+                y: DVec3::Z,
+            },
+            Face::Top => Plane {
+                origin: DVec3::new(0.0, size.y / 2.0, size.z),
+                ..Plane::XY
+            },
+            _ => Plane {
+                origin: DVec3::ZERO,
+                x: DVec3::X,
+                y: DVec3::Z,
+            },
+        }
+    }
+
     // Pieces
 
     /// A panel's group in a CAD program: the lid or the body, and in that,
-    /// its own, if it has magnets.
+    /// its own, if it has art or magnets.
     fn parent(&self, panel: Panel) -> String {
         let group = if panel.is_lid() { "lid" } else { "body" };
-        if panel.face.holds_magnets() {
+        if panel.face.holds_magnets() || !self.layers(panel).is_empty() {
             format!("{group}/{}", panel.name())
         } else {
             group.to_string()
@@ -553,7 +640,7 @@ impl CardBox {
                 &self.color
             };
             let piece = Piece::builder()
-                .solid(drawing.shell(panel)?)
+                .solid(drawing.panel(panel)?)
                 .name(format!("{} panel", panel.name()))
                 .color(color)
                 .orca_object(panel.name())
@@ -563,27 +650,43 @@ impl CardBox {
                 .build();
             pieces.push(piece);
         }
+        // Each layer of art a piece, laid with its panel.
+        for panel in Panel::all().into_iter().filter(|p| p.is_lid() == lid) {
+            let inlays = drawing.inlays(panel)?;
+            for (art, solid) in self.layers(panel).iter().zip(inlays) {
+                let piece = Piece::builder()
+                    .solid(solid)
+                    .name(&art.name)
+                    .color(&art.color)
+                    .orca_object(panel.name())
+                    .parent(self.parent(panel))
+                    .place(self.flat(panel))
+                    .settings(self.art_settings(panel.face, art))
+                    .build();
+                pieces.push(piece);
+            }
+        }
         Ok(pieces)
     }
 
-    /// The body's panels, on the bed.
+    /// The body's panels, on the bed, with the front's and back's art.
     pub fn body(&self, draw: &Draw) -> Result<Vec<Piece>, Failed> {
         self.laid(draw, false)
     }
 
-    /// The lid's.
+    /// The lid's, with the top's.
     pub fn lid(&self, draw: &Draw) -> Result<Vec<Piece>, Failed> {
         self.laid(draw, true)
     }
 
-    /// Every panel.
+    /// Every panel, with its art.
     pub fn panels(&self, draw: &Draw) -> Result<Vec<Piece>, Failed> {
         let mut pieces = self.body(draw)?;
         pieces.extend(self.lid(draw)?);
         Ok(pieces)
     }
 
-    /// The box closed: its panels, and the magnets.
+    /// The box closed: its panels, their art, and the magnets.
     pub fn closed(&self, draw: &Draw, panels: &[Piece]) -> Result<Vec<Piece>, Failed> {
         let drawing = Drawing::new(self, draw);
         let [length, height, thick] = self.magnets.size;
@@ -1018,5 +1121,45 @@ impl<'a> Drawing<'a> {
             }
         }
         Ok(piece)
+    }
+
+    /// Drawn into its panel's face, `art_depth` deep, and out past it.
+    fn sunk(&self, face: Face, shape: &Profile) -> Result<Solid, Failed> {
+        let (plane, over) = (self.of.art_plane(face), 0.5);
+        let plane = Plane {
+            origin: plane.origin + over * plane.normal(),
+            ..plane
+        };
+        self.draw
+            .extrude(&shape.clone().on(plane), -(self.of.art_depth + over))
+    }
+
+    /// A panel's art, a solid a layer, less the layers after it, trimmed to
+    /// the panel.
+    fn inlays(&mut self, panel: Panel) -> Result<Vec<Solid>, Failed> {
+        let layers = self.of.layers(panel);
+        let mut inlays = Vec::new();
+        for (i, art) in layers.iter().enumerate() {
+            let mut shape = art.shape.clone();
+            for over in &layers[i + 1..] {
+                shape = shape.difference(&over.shape)?;
+            }
+            let shell = self.shell(panel)?;
+            inlays.push(self.sunk(panel.face, &shape)?.common(&shell)?);
+        }
+        Ok(inlays)
+    }
+
+    /// A panel as it is in the box, its art cut from it.
+    fn panel(&mut self, panel: Panel) -> Result<Solid, Failed> {
+        let shell = self.shell(panel)?;
+        let Some((first, rest)) = self.of.layers(panel).split_first() else {
+            return Ok(shell);
+        };
+        let mut all = first.shape.clone();
+        for art in rest {
+            all = all.union(&art.shape)?;
+        }
+        shell.cut(&self.sunk(panel.face, &all)?)
     }
 }

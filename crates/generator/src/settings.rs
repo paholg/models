@@ -30,6 +30,8 @@ pub enum SurfacePattern {
     Concentric,
     Monotonic,
     MonotonicLine,
+    OctagramSpiral,
+    ArchimedeanChords,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

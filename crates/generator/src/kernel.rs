@@ -74,6 +74,27 @@ pub struct Mesh {
     pub triangles: Vec<[u32; 3]>,
 }
 
+impl Mesh {
+    /// What its triangles enclose.
+    pub fn volume(&self) -> f64 {
+        let corner = |i: u32| self.points[i as usize];
+        let six: f64 = self
+            .triangles
+            .iter()
+            .map(|&[a, b, c]| corner(a).dot(corner(b).cross(corner(c))))
+            .sum();
+        six / 6.0
+    }
+
+    /// Its lowest corner and its highest: both the origin, of none.
+    pub fn bounds(&self) -> [DVec3; 2] {
+        let first = self.points.first().copied().unwrap_or_default();
+        self.points
+            .iter()
+            .fold([first; 2], |[lo, hi], &p| [lo.min(p), hi.max(p)])
+    }
+}
+
 /// A B-rep kernel. Each operation leaves the solids it's given as they were,
 /// and returns a new one that is valid and exact, or fails: one that would
 /// hand back an approximation says so instead. So does one that would leave

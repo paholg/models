@@ -20,6 +20,7 @@ pub mod projects;
 mod settings;
 mod slicer;
 mod solid;
+mod svg;
 
 pub use audit::{Finding, Kind, Skip, Skips, Spot};
 pub use design::{ArrangeFn, Design, DrawFn, Object, Piece, View};
@@ -31,9 +32,11 @@ pub use profile::{Outline, Placed, Profile, Region, Segment};
 pub use project::{Invalid, Project, Typed};
 pub use settings::{OrcaSettings, SurfacePattern, Tuning, WallGenerator};
 pub use solid::{Draw, Solid};
+pub use svg::svg;
 
 /// Every project there is, for a front-end to list and pick from.
 pub static PROJECTS: &[&dyn Project] = &[
     &projects::card_box::Project,
     &projects::card_box_fits::Project,
+    &projects::fox_in_the_forest_box::Project,
 ];

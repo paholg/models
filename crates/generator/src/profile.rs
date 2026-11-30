@@ -7,6 +7,7 @@ use crate::Plane;
 mod fit;
 mod ops;
 mod region;
+mod shape;
 #[cfg(test)]
 mod tests;
 

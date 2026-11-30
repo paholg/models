@@ -81,6 +81,8 @@ impl OrcaSettings {
             SurfacePattern::Concentric => "concentric",
             SurfacePattern::Monotonic => "monotonic",
             SurfacePattern::MonotonicLine => "monotonicline",
+            SurfacePattern::OctagramSpiral => "octagramspiral",
+            SurfacePattern::ArchimedeanChords => "archimedeanchords",
         };
         let walls = |walls: WallGenerator| match walls {
             WallGenerator::Classic => "classic",

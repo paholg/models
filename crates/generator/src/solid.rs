@@ -152,6 +152,12 @@ impl Solid {
         Ok(self.made(id))
     }
 
+    /// Triangles within `tolerance` of it: for showing it, or where its exact
+    /// measure is slow to take.
+    pub fn mesh(&self, tolerance: f64) -> Result<Mesh, Failed> {
+        self.kernel.borrow().mesh(self.id, tolerance)
+    }
+
     pub fn measure(&self) -> Result<Measure, Failed> {
         self.kernel.borrow().measure(self.id)
     }
