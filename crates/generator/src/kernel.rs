@@ -131,6 +131,14 @@ pub trait Kernel {
     /// ruled ones.
     fn loft(&mut self, sections: &[Placed]) -> Result<SolidId, Failed>;
 
+    /// Smoothly through sections, each all in one and with as many corners
+    /// as the rest, from the first to the last: and on to `apex`, where it
+    /// closes to a point. Smooth from section to section, not round each.
+    fn skin(&mut self, sections: &[Placed], apex: Option<DVec3>) -> Result<SolidId, Failed>;
+
+    /// A solid `by` times its size, more than nothing, about a point.
+    fn scaled(&mut self, solid: SolidId, by: f64, about: DVec3) -> Result<SolidId, Failed>;
+
     /// A profile all in one, turned about the axis through `origin` along
     /// `along` by this many degrees, to a turn: counter-clockwise, seen from
     /// the axis's tip. None of it is across the axis.

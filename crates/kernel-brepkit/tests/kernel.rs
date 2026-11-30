@@ -237,6 +237,39 @@ fn a_round_walls_area_is_across_times_along() {
 }
 
 #[test]
+fn skins_sections_smoothly_to_a_point_and_scales() {
+    let mut kernel = Brepkit::new();
+    // Rings of a ball of radius 5, each of 48 corners, and its top.
+    let ring = |z: f64| {
+        let r = (25.0 - z * z).sqrt();
+        let corners: Vec<(f64, f64)> = (0..48)
+            .map(|k| {
+                let a = std::f64::consts::TAU * f64::from(k) / 48.0;
+                (r * a.cos(), r * a.sin())
+            })
+            .collect();
+        let level = Plane {
+            origin: z * DVec3::Z,
+            ..Plane::XY
+        };
+        on(level, vec![region(polygon(&corners))])
+    };
+    let sections: Vec<Placed> = (0..10).map(|k| ring(f64::from(k) * 0.5)).collect();
+    let dome = kernel.skin(&sections, Some(dvec3(0.0, 0.0, 5.0))).unwrap();
+    // Half a ball, about: its rings have corners, and its top is a point.
+    assert_near(volume(&kernel, dome), 2.0 / 3.0 * PI * 125.0, 0.03);
+    let half = kernel.scaled(dome, 0.5, dvec3(0.0, 0.0, 5.0)).unwrap();
+    assert_near(volume(&kernel, half), volume(&kernel, dome) / 8.0, 1e-9);
+    let bounds = kernel.measure(half).unwrap().bounds;
+    // To within how loosely brepkit bounds a curved face.
+    assert!(
+        (bounds[0].z - 2.5).abs() < 1e-3 && (bounds[1].z - 5.0).abs() < 1e-3,
+        "{bounds:?}"
+    );
+    assert!(kernel.scaled(dome, 0.0, DVec3::ZERO).is_err());
+}
+
+#[test]
 fn revolves_a_profile_about_an_axis() {
     let mut kernel = Brepkit::new();
     // A rectangle up the z axis, from 1 to 2 out of it, 3 high.

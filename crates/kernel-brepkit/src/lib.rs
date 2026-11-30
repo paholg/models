@@ -253,6 +253,41 @@ impl Kernel for Brepkit {
         }
     }
 
+    fn skin(&mut self, sections: &[Placed], apex: Option<DVec3>) -> Result<SolidId, Failed> {
+        let doing = "skin";
+        let mut faces = Vec::new();
+        for section in sections {
+            let [region] = &section.profile.regions[..] else {
+                return Err(failed(doing, "a section not all in one"));
+            };
+            let face = sketch::face(&mut self.topo, region, &section.plane);
+            faces.push(face.map_err(|e| failed(doing, e))?);
+        }
+        let apex = apex.map(|p| brepkit_math::vec::Point3::new(p.x, p.y, p.z));
+        let made =
+            brepkit_operations::loft::loft_smooth_with_points(&mut self.topo, &faces, None, apex)
+                .map_err(|e| failed(doing, e))?;
+        self.keep_checked(doing, made)
+    }
+
+    fn scaled(&mut self, solid: SolidId, by: f64, about: DVec3) -> Result<SolidId, Failed> {
+        let doing = "scaled";
+        if by <= 0.0 || !by.is_finite() {
+            return Err(failed(doing, "a scale of nothing or less"));
+        }
+        let whole = self.kept(doing, solid)?.whole;
+        let at = about * (1.0 - by);
+        let matrix = Mat4([
+            [by, 0.0, 0.0, at.x],
+            [0.0, by, 0.0, at.y],
+            [0.0, 0.0, by, at.z],
+            [0.0, 0.0, 0.0, 1.0],
+        ]);
+        let made = copy_and_transform_solid(&mut self.topo, whole, &matrix)
+            .map_err(|e| failed(doing, e))?;
+        self.keep_checked(doing, made)
+    }
+
     fn revolve(
         &mut self,
         profile: &Placed,

@@ -43,6 +43,7 @@ pub use text::{FontStyle, text, text_on_line};
 pub static PROJECTS: &[&dyn Project] = &[
     &projects::card_box::Project,
     &projects::card_box_fits::Project,
+    &projects::clocktower_ghost::Project,
     &projects::dining_light_louver::Project,
     &projects::feast_for_odin::Project,
     &projects::fox_in_the_forest_box::Project,

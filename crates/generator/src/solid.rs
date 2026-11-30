@@ -61,6 +61,13 @@ impl Draw {
         Ok(self.solid(id))
     }
 
+    /// Smoothly through sections, each all in one and with as many corners
+    /// as the rest: and on to `apex`, where it closes to a point.
+    pub fn skin(&self, sections: &[Placed], apex: Option<DVec3>) -> Result<Solid, Failed> {
+        let id = self.kernel.borrow_mut().skin(sections, apex)?;
+        Ok(self.solid(id))
+    }
+
     /// A profile all in one, turned about the axis through `origin` along
     /// `along` by this many degrees, to a turn: counter-clockwise, seen from
     /// the axis's tip.
@@ -267,6 +274,12 @@ impl Solid {
             .map(|e| e.id)
             .collect();
         let id = self.kernel.borrow_mut().fillet(self.id, &edges, radius)?;
+        Ok(self.made(id))
+    }
+
+    /// The same, `by` times its size, about a point.
+    pub fn scaled(&self, by: f64, about: DVec3) -> Result<Solid, Failed> {
+        let id = self.kernel.borrow_mut().scaled(self.id, by, about)?;
         Ok(self.made(id))
     }
 

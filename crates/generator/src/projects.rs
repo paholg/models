@@ -2,6 +2,7 @@
 
 pub mod card_box;
 pub mod card_box_fits;
+pub mod clocktower_ghost;
 pub mod dining_light_louver;
 pub mod feast_for_odin;
 pub mod fox_in_the_forest_box;

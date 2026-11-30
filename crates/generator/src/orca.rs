@@ -170,6 +170,12 @@ impl OrcaSettings {
             Level::Object,
             self.elefant_foot_compensation.map(number),
         );
+        set("thick_bridges", Level::Object, self.thick_bridges.map(on));
+        set(
+            "thick_internal_bridges",
+            Level::Object,
+            self.thick_internal_bridges.map(on),
+        );
         all
     }
 }
@@ -575,6 +581,8 @@ mod tests {
             .reduce_infill_retraction(false)
             .outer_wall_line_width(0.45)
             .elefant_foot_compensation(0.15)
+            .thick_bridges(false)
+            .thick_internal_bridges(false)
             .build()
             .listed();
         // One for each field but the pauses: a new one is to be listed, and
@@ -593,9 +601,11 @@ mod tests {
             reduce_infill_retraction: _,
             outer_wall_line_width: _,
             elefant_foot_compensation: _,
+            thick_bridges: _,
+            thick_internal_bridges: _,
             pauses: _,
         } = OrcaSettings::default();
-        assert_eq!(all.len(), 13);
+        assert_eq!(all.len(), 15);
         all
     }
 
@@ -616,6 +626,8 @@ mod tests {
             ("reduce_infill_retraction", "0"),
             ("outer_wall_line_width", "0.45"),
             ("elefant_foot_compensation", "0.15"),
+            ("thick_bridges", "0"),
+            ("thick_internal_bridges", "0"),
         ];
         let expect: Vec<(&str, String)> = expect.map(|(k, v)| (k, v.to_string())).to_vec();
         assert_eq!(values, expect);

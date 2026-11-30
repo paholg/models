@@ -32,6 +32,10 @@ pub struct OrcaSettings {
     pub outer_wall_line_width: Option<f64>,
     /// How far the first layer is taken in, in mm.
     pub elefant_foot_compensation: Option<f64>,
+    /// Whether a bridge is a thread as thick as the nozzle is wide, not a
+    /// layer high: over air, and inside the part.
+    pub thick_bridges: Option<bool>,
+    pub thick_internal_bridges: Option<bool>,
     /// Heights to pause at, to put something in.
     #[builder(default)]
     pub pauses: Vec<f64>,
