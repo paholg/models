@@ -1,9 +1,14 @@
 //! How an object's pieces go together, and how they print: what's measured,
 //! for whoever designed it to read. Nothing here is right or wrong.
 
-use glam::DVec3;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::sync::OnceLock;
 
-use crate::{Failed, Piece, Side, Solid};
+use glam::DVec3;
+use rayon::prelude::*;
+
+use crate::{Draw, Failed, Piece, Side, Solid};
 
 /// Pieces further apart than this aren't each other's fit.
 const REACH: f64 = 1.0;
@@ -51,7 +56,15 @@ pub struct Printed {
 
 /// The fits between a view's pieces, as they sit: each pair within a
 /// millimeter of each other that doesn't just touch.
-pub(crate) fn fits(view: &str, pieces: &[Piece]) -> Result<Vec<Fit>, Failed> {
+///
+/// Each pair is measured on a thread of its own, as far as there are
+/// threads, in a kernel of that thread's from `fresh`, which the two are
+/// read into.
+pub(crate) fn fits(
+    view: &str,
+    pieces: &[Piece],
+    fresh: &(dyn Fn() -> Draw + Sync),
+) -> Result<Vec<Fit>, Failed> {
     let sitting: Vec<Solid> = pieces
         .iter()
         .map(|piece| piece.solid.placed(&piece.at))
@@ -60,43 +73,66 @@ pub(crate) fn fits(view: &str, pieces: &[Piece]) -> Result<Vec<Fit>, Failed> {
         .iter()
         .map(Solid::bounds)
         .collect::<Result<_, _>>()?;
-    // Whether a piece has an edge's end or middle in another.
-    let within = |a: usize, b: usize| -> Result<bool, Failed> {
-        let edges = sitting[a].edges()?;
-        let points: Vec<DVec3> = edges.iter().flat_map(|e| [e.ends[0], e.middle]).collect();
-        Ok(sitting[b].sides(&points, IN)?.contains(&Side::Inside))
-    };
-    let mut found = Vec::new();
+    // Those near enough to look at.
     let reach = DVec3::splat(REACH);
-    for i in 0..sitting.len() {
-        for j in 0..i {
-            let ([alo, ahi], [blo, bhi]) = (bounds[j], bounds[i]);
-            if (alo - reach).cmpgt(bhi).any() || (blo - reach).cmpgt(ahi).any() {
-                continue;
-            }
-            // One may be right inside the other, and so far from its faces.
-            // And a point may be taken for inside a solid it's beside,
-            // where what it's sighted along runs through the solid's
-            // edges, as it does in one of many flats: so what's found is
-            // made sure of, by what the two share.
-            let overlap = (within(i, j)? || within(j, i)?)
-                && match sitting[i].common(&sitting[j]) {
-                    Err(failed) => !failed.left_nothing(),
-                    Ok(_) => true,
-                };
-            let (gap, [at, _]) = sitting[j].apart(&sitting[i])?;
-            if overlap || (gap > TOUCH && gap < REACH) {
-                found.push(Fit {
-                    view: view.to_string(),
-                    pieces: [pieces[j].name.clone(), pieces[i].name.clone()],
-                    gap: if overlap { 0.0 } else { gap },
-                    overlap,
-                    at,
-                });
-            }
+    let near = |&(i, j): &(usize, usize)| {
+        let ([alo, ahi], [blo, bhi]) = (bounds[j], bounds[i]);
+        !((alo - reach).cmpgt(bhi).any() || (blo - reach).cmpgt(ahi).any())
+    };
+    let pairs: Vec<(usize, usize)> = (0..sitting.len())
+        .flat_map(|i| (0..i).map(move |j| (i, j)))
+        .filter(near)
+        .collect();
+    // Each of them as another kernel reads it, dumped once, when first
+    // wanted.
+    let dumps: Vec<OnceLock<Result<Vec<u8>, Failed>>> =
+        sitting.iter().map(|_| OnceLock::new()).collect();
+    // A thread's kernel, and what's in it so far: each with its edges'
+    // ends and middles.
+    type Read = HashMap<usize, (Solid, Vec<DVec3>)>;
+    let read = |(draw, had): &mut (Draw, Read), i: usize| -> Result<(), Failed> {
+        if let Entry::Vacant(slot) = had.entry(i) {
+            let dump = dumps[i].get_or_init(|| sitting[i].dump());
+            let solid = draw.load(dump.as_ref().map_err(Clone::clone)?)?;
+            let edges = solid.edges()?;
+            let points = edges.iter().flat_map(|e| [e.ends[0], e.middle]).collect();
+            slot.insert((solid, points));
         }
-    }
-    Ok(found)
+        Ok(())
+    };
+    let fit = |own: &mut (Draw, Read), &(i, j): &(usize, usize)| -> Result<Option<Fit>, Failed> {
+        read(own, i)?;
+        read(own, j)?;
+        let (a, b) = (&own.1[&i], &own.1[&j]);
+        // Whether a piece has an edge's end or middle in another.
+        let within = |a: &(Solid, Vec<DVec3>), b: &(Solid, Vec<DVec3>)| {
+            Ok::<_, Failed>(b.0.sides(&a.1, IN)?.contains(&Side::Inside))
+        };
+        // One may be right inside the other, and so far from its faces.
+        // And a point may be taken for inside a solid it's beside, where
+        // what it's sighted along runs through the solid's edges, as it
+        // does in one of many flats: so what's found is made sure of, by
+        // what the two share.
+        let overlap = (within(a, b)? || within(b, a)?)
+            && match a.0.common(&b.0) {
+                Err(failed) => !failed.left_nothing(),
+                Ok(_) => true,
+            };
+        let (gap, [at, _]) = b.0.apart(&a.0)?;
+        Ok((overlap || (gap > TOUCH && gap < REACH)).then(|| Fit {
+            view: view.to_string(),
+            pieces: [pieces[j].name.clone(), pieces[i].name.clone()],
+            gap: if overlap { 0.0 } else { gap },
+            overlap,
+            at,
+        }))
+    };
+    // In the pairs' order, however they're done.
+    let found: Vec<Option<Fit>> = pairs
+        .par_iter()
+        .map_init(|| (fresh(), Read::new()), fit)
+        .collect::<Result<_, _>>()?;
+    Ok(found.into_iter().flatten().collect())
 }
 
 /// How each of an object's pieces prints, as they're placed.

@@ -264,7 +264,7 @@ pub fn generate<K: Kernel + Send + 'static>(
             false => None,
         };
         let fits = match want.fits {
-            true => fits::fits(name, &pieces).map_err(&failed)?,
+            true => fits::fits(name, &pieces, &|| Draw::new(kernels())).map_err(&failed)?,
             false => Vec::new(),
         };
         progress(Progress::Drawn { name: name.clone() });
