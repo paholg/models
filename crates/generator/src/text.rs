@@ -82,9 +82,26 @@ fn kerning(face: &Face, left: GlyphId, right: GlyphId) -> f64 {
 }
 
 /// A line of text, its em `em` high, centered on the origin: across by how
-/// far it advances, and up and down by the font's line, not by its ink. Fails for a font the system hasn't got, or a character the font
-/// hasn't.
+/// far it advances, and up and down by the font's line, not by its ink.
+/// Fails for a font the system hasn't got, or a character the font hasn't.
 pub fn text(line: &str, em: f64, family: &str, style: FontStyle) -> Result<Profile, String> {
+    let (shape, middle) = set(line, em, family, style)?;
+    Ok(shape.moved(-middle))
+}
+
+/// The same, on the origin: centered across, its baseline through it.
+pub fn text_on_line(
+    line: &str,
+    em: f64,
+    family: &str,
+    style: FontStyle,
+) -> Result<Profile, String> {
+    let (shape, middle) = set(line, em, family, style)?;
+    Ok(shape.moved(DVec2::new(-middle.x, 0.0)))
+}
+
+/// A line from the origin, along its baseline, and where its middle is.
+fn set(line: &str, em: f64, family: &str, style: FontStyle) -> Result<(Profile, DVec2), String> {
     let bold = matches!(style, FontStyle::Bold | FontStyle::BoldItalic);
     let italic = matches!(style, FontStyle::Italic | FontStyle::BoldItalic);
     let query = Query {
@@ -133,7 +150,7 @@ pub fn text(line: &str, em: f64, family: &str, style: FontStyle) -> Result<Profi
         .ok_or_else(missing)??;
     let (glyphs, middle) = set;
     let shape = filled(&glyphs)?.ok_or("the text is all space")?;
-    Ok(shape.moved(-middle))
+    Ok((shape, middle))
 }
 
 #[cfg(test)]

@@ -18,6 +18,10 @@ const MESHED_WITHIN: f64 = 0.02;
 const BIT: f64 = 0.05;
 /// A face that leans further from upright than this, in degrees, overhangs.
 const OVERHANG: f64 = 45.0;
+/// How much further a face leans before it's taken to: a chamfer of 45
+/// degrees round a curve is meshed in flats that lean a little either way
+/// of it.
+const SLACK: f64 = 2.0;
 
 /// Two pieces of a view that nearly meet, or that are in each other.
 #[derive(Debug, Clone, PartialEq)]
@@ -101,7 +105,7 @@ pub(crate) fn printed(object: &str, pieces: &[Piece]) -> Result<Vec<Printed>, Fa
         .iter()
         .map(|mesh| mesh.bounds()[0].z)
         .fold(f64::MAX, f64::min);
-    let steep = OVERHANG.to_radians().cos() + 1e-6;
+    let steep = (OVERHANG - SLACK).to_radians().cos();
     let mut all = Vec::new();
     for (own, mesh) in meshes.iter().enumerate() {
         let mut on_bed = 0.0;

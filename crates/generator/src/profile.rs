@@ -8,6 +8,7 @@ mod fit;
 mod ops;
 mod region;
 mod shape;
+mod sides;
 #[cfg(test)]
 mod tests;
 

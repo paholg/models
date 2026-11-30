@@ -218,6 +218,25 @@ fn extrudes_a_rounded_rectangle() {
 }
 
 #[test]
+fn a_round_walls_area_is_across_times_along() {
+    let mut kernel = Brepkit::new();
+    let (w, h, r, deep) = (20.0, 12.0, 3.0, 5.0);
+    let solid = kernel
+        .extrude(&on(tilted(), vec![region(rounded(w, h, r))]), deep)
+        .unwrap();
+    let faces = kernel.faces(solid).unwrap();
+    let all: f64 = faces.iter().map(|f| f.area).sum();
+    let end = w * h - (4.0 - PI) * r * r;
+    let round = 2.0 * (w + h) - (8.0 - 2.0 * PI) * r;
+    assert_near(all, 2.0 * end + round * deep, 1e-9);
+    // Each corner's wall, a quarter of a cylinder.
+    let corners = faces
+        .iter()
+        .filter(|f| (f.area - PI / 2.0 * r * deep).abs() < 1e-9);
+    assert_eq!(corners.count(), 4);
+}
+
+#[test]
 fn extrudes_a_clockwise_arc_as_a_bite() {
     let mut kernel = Brepkit::new();
     // A square, its right side bitten by a half circle.

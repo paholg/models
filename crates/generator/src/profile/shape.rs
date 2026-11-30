@@ -33,7 +33,7 @@ fn arc(at: DVec2, to: DVec2, center: DVec2, clockwise: bool) -> Arc {
     Arc::new(point(center), (radius, radius), from.to_angle(), sweep, 0.0)
 }
 
-fn path(outline: &Outline) -> BezPath {
+pub(super) fn path(outline: &Outline) -> BezPath {
     let mut path = BezPath::new();
     path.move_to(point(outline.start));
     let mut at = outline.start;
@@ -171,7 +171,7 @@ impl Profile {
         self.regions.iter().map(|r| &r.outline)
     }
 
-    fn each(&self, f: impl Fn(&Outline) -> Outline) -> Profile {
+    pub(super) fn each(&self, f: impl Fn(&Outline) -> Outline) -> Profile {
         let mut out = self.clone();
         for region in &mut out.regions {
             region.outline = f(&region.outline);
