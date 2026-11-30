@@ -1,8 +1,12 @@
 //! Drawing a design, and what comes of it.
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 
-use crate::{Failed, Invalid, Kernel, Printer, Project, Spot, Tuning};
+use crate::{
+    Draw, Failed, Invalid, Kernel, Object, Piece, Printer, Project, Solid, Spot, Tuning, View,
+};
 
 /// What to generate.
 pub struct Request<'a> {
@@ -59,6 +63,21 @@ pub enum Error {
     Unknown(String),
     #[error("{name}: {failed}")]
     Failed { name: String, failed: Failed },
+    /// Asked for what isn't written yet.
+    #[error("{0} isn't something this does yet")]
+    NotYet(&'static str),
+}
+
+/// A STEP file of pieces, each where it sits when assembled.
+fn step(draw: &Draw, name: &str, pieces: &[Piece]) -> Result<File, Failed> {
+    let sitting: Vec<Solid> = pieces
+        .iter()
+        .map(|piece| piece.solid.placed(&piece.at))
+        .collect::<Result<_, _>>()?;
+    Ok(File {
+        name: format!("{name}.step"),
+        bytes: draw.step(&sitting)?,
+    })
 }
 
 /// Draws what's asked for, in `kernel`, which holds this one design.
@@ -67,6 +86,72 @@ pub fn generate(
     kernel: impl Kernel + 'static,
     progress: &dyn Fn(Progress),
 ) -> Result<Generated, Error> {
-    let _ = (request, kernel, progress);
-    todo!("draw the design's objects and views, and write what's wanted of them")
+    if request.want.orca {
+        return Err(Error::NotYet("a slicer project"));
+    }
+    if request.want.audit {
+        return Err(Error::NotYet("an audit"));
+    }
+    let design = request.project.design(&request.params, &request.printer)?;
+    let named = |name: &str| {
+        request
+            .only
+            .as_ref()
+            .is_none_or(|only| only.iter().any(|n| n == name))
+    };
+    let views: Vec<&View> = design.views.iter().filter(|v| named(&v.name)).collect();
+    let wanted = |object: &Object| {
+        named(&object.name) || views.iter().any(|v| v.uses.contains(&object.name))
+    };
+    // What's named is there, and what a view uses.
+    let is_object = |name: &String| design.objects.iter().any(|o| &o.name == name);
+    let is_view = |name: &String| design.views.iter().any(|v| &v.name == name);
+    let missing = request
+        .only
+        .iter()
+        .flatten()
+        .find(|&name| !is_object(name) && !is_view(name))
+        .or_else(|| {
+            views
+                .iter()
+                .flat_map(|v| &v.uses)
+                .find(|&name| !is_object(name))
+        });
+    if let Some(name) = missing {
+        return Err(Error::Unknown(name.clone()));
+    }
+
+    let draw = Draw::new(kernel);
+    let mut generated = Generated {
+        tuning: design.tuning.clone(),
+        ..Generated::default()
+    };
+    let failed = |name: &str| {
+        let name = name.to_string();
+        move |failed| Error::Failed { name, failed }
+    };
+    let mut drawn: BTreeMap<String, Vec<Piece>> = BTreeMap::new();
+    for object in design.objects.iter().filter(|o| wanted(o)) {
+        let name = &object.name;
+        progress(Progress::Drawing { name: name.clone() });
+        let pieces = (object.draw)(&draw).map_err(failed(name))?;
+        if request.want.step {
+            let file = step(&draw, name, &pieces).map_err(failed(name))?;
+            generated.files.push(file);
+        }
+        generated.tuning.extend(object.tuning.iter().cloned());
+        drawn.insert(name.clone(), pieces);
+        progress(Progress::Drawn { name: name.clone() });
+    }
+    for view in views {
+        let name = &view.name;
+        progress(Progress::Drawing { name: name.clone() });
+        let pieces = (view.arrange)(&draw, &drawn).map_err(failed(name))?;
+        if request.want.step {
+            let file = step(&draw, name, &pieces).map_err(failed(name))?;
+            generated.files.push(file);
+        }
+        progress(Progress::Drawn { name: name.clone() });
+    }
+    Ok(generated)
 }

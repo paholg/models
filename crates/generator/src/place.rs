@@ -27,6 +27,11 @@ impl Placement {
         self.0.transform_point3(point)
     }
 
+    /// A direction, turned as this turns things, and not moved.
+    pub fn turns(&self, direction: DVec3) -> DVec3 {
+        self.0.transform_vector3(direction)
+    }
+
     pub fn as_affine(&self) -> DAffine3 {
         self.0
     }

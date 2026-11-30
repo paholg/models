@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use bon::Builder;
+
 use crate::{Draw, Failed, OrcaSettings, Placement, Skip, Solid, Tuning};
 
 /// Draws an object's pieces.
@@ -55,17 +57,27 @@ pub struct View {
 }
 
 /// One part of an object, as it's drawn.
-#[derive(Clone)]
+#[derive(Builder, Clone, Debug)]
 pub struct Piece {
     pub solid: Solid,
+    #[builder(into)]
     pub name: String,
     /// A CSS color's name, or none for its filament's own.
+    #[builder(into, default)]
     pub color: String,
     /// Its group in a CAD program's tree: `lid/lid front`.
+    #[builder(into, default)]
     pub parent: String,
+    /// The slicer's object it's a part of, where one of ours is several of
+    /// its: none for one named for ours.
+    #[builder(into, default)]
+    pub orca_object: String,
     /// From where it's drawn to where it sits when assembled.
+    #[builder(default)]
     pub at: Placement,
     /// From where it's drawn to where it's printed.
+    #[builder(default)]
     pub place: Placement,
+    #[builder(default)]
     pub settings: OrcaSettings,
 }

@@ -61,19 +61,32 @@ pub struct Mesh {
 
 /// A B-rep kernel. Each operation leaves the solids it's given as they were,
 /// and returns a new one that is valid and exact, or fails: one that would
-/// hand back an approximation says so instead.
+/// hand back an approximation says so instead. So does one that would leave
+/// nothing: there is no empty solid.
+///
+/// What it may take as given, of what it's handed:
+///
+/// * an outline is closed, its last segment ending where it starts; it
+///   doesn't cross itself, and a region's holes are inside its outline and
+///   apart from each other;
+/// * a plane's `x` and `y` are of length 1, and square to each other;
+/// * a solid's or an edge's id is one this kernel made, and an edge's is of
+///   the solid it's given with.
+///
+/// It fails what isn't so where it can tell, but needn't look.
 pub trait Kernel {
-    /// A profile, extruded `depth` along its plane's normal.
+    /// A profile, extruded `depth` along its plane's normal, or against it
+    /// if `depth` is negative. Whichever way its outlines turn.
     fn extrude(&mut self, profile: &Placed, depth: f64) -> Result<SolidId, Failed>;
 
     /// Through outlines of as many points each, joined point to point by flat
     /// faces.
     fn loft(&mut self, sections: &[Placed]) -> Result<SolidId, Failed>;
 
-    /// One solid of several.
+    /// One solid of several, which must come to one piece. Of one, a copy.
     fn fuse(&mut self, solids: &[SolidId]) -> Result<SolidId, Failed>;
 
-    /// The first, less the rest.
+    /// The first, less the rest, all at once: far quicker than one by one.
     fn cut(&mut self, solid: SolidId, tools: &[SolidId]) -> Result<SolidId, Failed>;
 
     /// What two share.
@@ -98,6 +111,6 @@ pub trait Kernel {
     /// Closed, and within `tolerance` of the solid.
     fn mesh(&self, solid: SolidId, tolerance: f64) -> Result<Mesh, Failed>;
 
-    /// A STEP file of these solids.
+    /// A STEP file of these solids, each as it is: they needn't touch.
     fn step(&self, solids: &[SolidId]) -> Result<Vec<u8>, Failed>;
 }

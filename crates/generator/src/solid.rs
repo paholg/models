@@ -64,6 +64,14 @@ impl Draw {
     }
 }
 
+impl Draw {
+    /// A STEP file of these.
+    pub(crate) fn step(&self, solids: &[Solid]) -> Result<Vec<u8>, Failed> {
+        let ids: Vec<SolidId> = solids.iter().map(|s| s.id).collect();
+        self.kernel.borrow().step(&ids)
+    }
+}
+
 impl Solid {
     pub fn id(&self) -> SolidId {
         self.id

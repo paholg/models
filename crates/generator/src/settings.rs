@@ -15,6 +15,11 @@ pub struct OrcaSettings {
     pub bottom_surface_pattern: Option<SurfacePattern>,
     pub top_surface_pattern: Option<SurfacePattern>,
     pub wall_generator: Option<WallGenerator>,
+    /// The angle of the first layer's lines on the bed, in degrees
+    /// counter-clockwise from +x.
+    pub solid_infill_direction: Option<f64>,
+    /// Whether those lines turn with a part, when it's turned on the bed.
+    pub align_infill_direction_to_model: Option<bool>,
     /// Heights to pause at, to put something in.
     #[builder(default)]
     pub pauses: Vec<f64>,

@@ -1,0 +1,43 @@
+//! A plain card box, to any deck's measure: `designs::card_box` has how it's
+//! made and printed.
+
+use std::rc::Rc;
+
+use crate::designs::card_box::{CardBox, to_print};
+use crate::{Design, Invalid, Printer, Typed, View};
+
+pub struct Project;
+
+impl Typed for Project {
+    type Params = CardBox;
+
+    fn name(&self) -> &'static str {
+        "card-box"
+    }
+
+    fn description(&self) -> &'static str {
+        "An upright box for a deck of cards standing on end, with a lift-off lid held on by \
+         magnets"
+    }
+
+    fn design(&self, params: &CardBox, _printer: &Printer) -> Result<Design, Invalid> {
+        params.check()?;
+        let card_box = Rc::new(params.clone());
+        let (panels, closed) = (card_box.clone(), card_box);
+        Ok(Design {
+            objects: vec![to_print(
+                "panels",
+                "Every panel, outside down",
+                Box::new(move |draw| panels.panels(draw)),
+            )],
+            views: vec![View {
+                name: "assembly".into(),
+                description: "Closed".into(),
+                uses: vec!["panels".into()],
+                arrange: Box::new(move |draw, objects| closed.closed(draw, &objects["panels"])),
+            }],
+            plates: vec![vec!["panels".into()]],
+            ..Design::default()
+        })
+    }
+}

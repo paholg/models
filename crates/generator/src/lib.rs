@@ -7,12 +7,14 @@
 
 mod audit;
 mod design;
+pub mod designs;
 mod generate;
 mod kernel;
 mod place;
 mod printer;
 mod profile;
 mod project;
+pub mod projects;
 mod settings;
 mod solid;
 
@@ -28,4 +30,4 @@ pub use settings::{OrcaSettings, SurfacePattern, Tuning, WallGenerator};
 pub use solid::{Draw, Solid};
 
 /// Every project there is, for a front-end to list and pick from.
-pub static PROJECTS: &[&dyn Project] = &[];
+pub static PROJECTS: &[&dyn Project] = &[&projects::card_box::Project];
