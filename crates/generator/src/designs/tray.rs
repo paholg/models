@@ -11,6 +11,10 @@ use glam::{DVec2, DVec3, dvec2, dvec3};
 
 use crate::{Draw, Edge, EdgeKind, Failed, Outline, Plane, Profile, Region, Segment, Solid};
 
+/// Well and pocket rims.
+pub const RIM_C: f64 = 0.4;
+/// Outside top and bottom edges.
+pub const CHAMFER_OUT: f64 = 0.6;
 /// Outside vertical corners.
 pub const CHAMFER_CORNER: f64 = 1.0;
 /// Inside corners and floor edges of wells.
@@ -444,6 +448,37 @@ pub fn well(
     front: f64,
     back: f64,
 ) -> Result<Solid, Failed> {
+    scooped(draw, at, [x, y], floor, top, [front, back], false)
+}
+
+/// The same with x and y traded: y by x from `at`, scooped up its left
+/// wall (x = 0) by `front` and its right by `back`.
+#[allow(clippy::too_many_arguments)]
+pub fn well_across(
+    draw: &Draw,
+    at: DVec2,
+    x: f64,
+    y: f64,
+    floor: f64,
+    top: f64,
+    front: f64,
+    back: f64,
+) -> Result<Solid, Failed> {
+    scooped(draw, at, [x, y], floor, top, [front, back], true)
+}
+
+/// A well, drawn as its section across its scoops and along `size[0]`:
+/// which is along x, or `across`, along y.
+fn scooped(
+    draw: &Draw,
+    at: DVec2,
+    size: [f64; 2],
+    floor: f64,
+    top: f64,
+    scoops: [f64; 2],
+    across: bool,
+) -> Result<Solid, Failed> {
+    let ([x, y], [front, back]) = (size, scoops);
     let r = FILLET_R;
     let h = top + 1.0 - floor;
     let mut section = rect(0.0, 0.0, y, h);
@@ -452,26 +487,123 @@ pub fn well(
             section = round_corners(&section, &[dvec2(side, 0.0)], scoop);
         }
     }
-    let plane = Plane {
-        origin: dvec3(at.x, at.y, floor),
-        x: DVec3::Y,
-        y: DVec3::Z,
+    // Along x, the section's own x is y; across, it's x, and it's drawn
+    // back along y, the other way from its plane's normal.
+    let origin = dvec3(at.x, at.y, floor);
+    let tool = if across {
+        let plane = Plane {
+            origin,
+            x: DVec3::X,
+            y: DVec3::Z,
+        };
+        draw.extrude(&section.on(plane), -x)?
+    } else {
+        let plane = Plane {
+            origin,
+            x: DVec3::Y,
+            y: DVec3::Z,
+        };
+        draw.extrude(&section.on(plane), x)?
     };
-    let tool = draw.extrude(&section.on(plane), x)?;
+    // As the well is along x: a point of one across, from its corner.
+    let own = |p: DVec3| {
+        let p = p - at.extend(0.0);
+        if across { dvec3(p.y, p.x, p.z) } else { p }
+    };
     let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
     // The ends' edges, and any floor edge along x that isn't a scoop.
     tool.fillet(r, |edge| {
-        let in_end = [at.x, at.x + x]
+        let (ends, middle) = (edge.ends.map(own), own(edge.middle));
+        let in_end = [0.0, x]
             .iter()
-            .any(|&end| near(edge.middle.x, end) && edge.ends.iter().all(|p| near(p.x, end)));
-        let along = near(edge.ends[0].y, edge.ends[1].y) && near(edge.ends[0].z, edge.ends[1].z);
-        let floor_edge = [(at.y, front), (at.y + y, back)]
-            .iter()
-            .any(|&(side, scoop)| {
-                scoop <= r && along && near(edge.middle.y, side) && near(edge.middle.z, floor)
-            });
-        (in_end && edge.middle.z < top) || floor_edge
+            .any(|&end| near(middle.x, end) && ends.iter().all(|p| near(p.x, end)));
+        let along = near(ends[0].y, ends[1].y) && near(ends[0].z, ends[1].z);
+        let floor_edge = [(0.0, front), (y, back)].iter().any(|&(side, scoop)| {
+            scoop <= r && along && near(middle.y, side) && near(middle.z, floor)
+        });
+        (in_end && middle.z < top) || floor_edge
     })
+}
+
+/// At a height, to draw from.
+fn level(shape: &Profile, z: f64) -> crate::Placed {
+    shape.clone().on(Plane {
+        origin: z * DVec3::Z,
+        ..Plane::XY
+    })
+}
+
+/// An outline, h tall from z = 0, its edges chamfered round its foot and its
+/// top: each side leaning in to them, corner to corner.
+pub fn slab(draw: &Draw, outline: &Profile, h: f64, foot: f64, top: f64) -> Result<Solid, Failed> {
+    draw.loft(&[
+        level(&outline.spread(-foot)?, 0.0),
+        level(outline, foot),
+        level(outline, h - top),
+        level(&outline.spread(-top)?, h),
+    ])
+}
+
+/// A tray's body, from the origin: every outside edge chamfered, its top
+/// ones by `top`.
+pub fn block(draw: &Draw, x: f64, y: f64, h: f64, top: f64) -> Result<Solid, Failed> {
+    slab(draw, &octagon(x, y, CHAMFER_CORNER), h, CHAMFER_OUT, top)
+}
+
+/// The body less each of the cuts in turn: one that fails says which it
+/// was.
+pub fn carve(body: Solid, cuts: &[Solid]) -> Result<Solid, Failed> {
+    let mut body = body;
+    for (i, cut) in cuts.iter().enumerate() {
+        body = body.cut(cut).map_err(|failed| Failed {
+            doing: failed.doing,
+            why: format!("{}, of cut {i} of {}", failed.why, cuts.len()),
+        })?;
+    }
+    Ok(body)
+}
+
+/// A 45° chamfer's cut round the edge of a hole whose outline, `face`, is
+/// on a face of the part, which `plane` lies on: the part on the side its
+/// normal points to, or for a `way` of -1, the other. The outline grown by
+/// c, drawn in closing to the outline itself c in. It starts a little
+/// outside the face, so as to cross it rather than lie on it. Each side
+/// leans in, corner to corner: of an outline whose corners in the part are
+/// round.
+pub fn flare(draw: &Draw, face: &Profile, c: f64, plane: Plane, way: f64) -> Result<Solid, Failed> {
+    let out = 0.5;
+    let at = |shape: &Profile, along: f64| {
+        shape.clone().on(Plane {
+            origin: plane.origin + way * along * plane.normal(),
+            ..plane
+        })
+    };
+    let wide = at(&face.spread(c + out)?, -out);
+    // From the lower: a loft goes along its sections' normal.
+    if way > 0.0 {
+        draw.loft(&[wide, at(face, c)])
+    } else {
+        draw.loft(&[at(face, c), wide])
+    }
+}
+
+/// The chamfer round a well's rim, x by y from `at`, its corners rounded by
+/// r, at the top of a body `top` high.
+pub fn rim(
+    draw: &Draw,
+    at: DVec2,
+    x: f64,
+    y: f64,
+    top: f64,
+    c: f64,
+    r: f64,
+) -> Result<Solid, Failed> {
+    let outline = Profile::rounded_rectangle(at + dvec2(x, y) / 2.0, dvec2(x, y), r);
+    let plane = Plane {
+        origin: top * DVec3::Z,
+        ..Plane::XY
+    };
+    flare(draw, &outline, c, plane, -1.0)
 }
 
 // Pinch slots

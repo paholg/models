@@ -44,6 +44,7 @@ pub static PROJECTS: &[&dyn Project] = &[
     &projects::card_box::Project,
     &projects::card_box_fits::Project,
     &projects::dining_light_louver::Project,
+    &projects::feast_for_odin::Project,
     &projects::fox_in_the_forest_box::Project,
     &projects::fox_in_the_forest_score::Project,
     &projects::jenga_box::Project,

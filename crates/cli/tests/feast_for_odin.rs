@@ -1,0 +1,70 @@
+//! The Feast for Odin insert, in brepkit: held to what
+//! games/feast-for-odin/insert.py makes.
+
+use generator::{Draw, Printer, Typed, projects::feast_for_odin::Project};
+use glam::DVec3;
+use kernel_brepkit::Brepkit;
+
+/// An object's pieces: each one's name, color, volume, and bounds as it's
+/// drawn.
+type Pieces = &'static [(&'static str, &'static str, f64, [f64; 6])];
+
+#[track_caller]
+fn same(object: &str, within: f64, expect: Pieces) {
+    let printer = Printer {
+        toolheads: 4,
+        bed: DVec3::splat(270.0),
+        nozzle: 0.4,
+        variants: 8,
+    };
+    let design = Project.design(&Default::default(), &printer).unwrap();
+    let object = design.objects.iter().find(|o| o.name == object).unwrap();
+    let pieces = (object.draw)(&Draw::new(Brepkit::new())).unwrap();
+    assert_eq!(pieces.len(), expect.len());
+    for (piece, &(name, color, volume, bounds)) in pieces.iter().zip(expect) {
+        assert_eq!((piece.name.as_str(), piece.color.as_str()), (name, color));
+        let placed = piece.solid.placed(&piece.place).unwrap();
+        let mesh = placed.mesh(1e-4).unwrap();
+        // Exactly, but for inlays, in many solids, which take brepkit long.
+        let got = if piece.several {
+            mesh.volume()
+        } else {
+            placed.measure().unwrap().volume
+        };
+        assert!((got - volume).abs() < within, "{name}: {got}");
+        let [lo, hi] = mesh.bounds();
+        for (got, want) in [lo.x, lo.y, lo.z, hi.x, hi.y, hi.z].iter().zip(bounds) {
+            assert!((got - want).abs() < 1e-3, "{name}: {lo} {hi}");
+        }
+    }
+}
+
+#[test]
+#[rustfmt::skip]
+fn the_bin_trays_are_build123ds() {
+    same("half_a", 5e-3, &[
+        ("half a tray", "lightsteelblue", 75986.653, [0.0, 0.0, 0.0, 149.0, 108.25, 26.2]),
+        ("half a icons", "black", 51.456, [10.8, 0.0, 14.9, 132.7, 0.4, 23.7]),
+    ]);
+    same("half_b", 5e-3, &[
+        ("half b tray", "lightsteelblue", 82998.195, [0.0, 0.0, 0.0, 155.5, 108.25, 26.2]),
+        ("half b icons", "black", 94.478, [13.3, 0.0, 10.9, 141.45, 71.7667, 23.7]),
+    ]);
+    same("big", 5e-3, &[
+        ("big tray", "lightsteelblue", 81351.985, [0.0, 0.0, 0.0, 162.0, 142.5, 23.75]),
+        ("big icons", "black", 95.488, [17.1667, 0.0, 8.45, 141.3333, 0.4, 21.25]),
+    ]);
+    same("vikings", 5e-3, &[("vikings", "tan", 62716.595, [0.0, 0.0, 0.0, 72.0, 142.5, 38.45])]);
+    same("wood", 5e-3, &[("wood", "lightsteelblue", 66096.41, [0.0, 0.0, 0.0, 90.0, 142.5, 38.45])]);
+    same("misc", 5e-3, &[("misc", "tan", 10036.057, [0.0, 0.0, 0.0, 94.5, 24.6, 28.2])]);
+}
+
+#[test]
+#[rustfmt::skip]
+fn the_fillers_are_build123ds() {
+    same("riser", 5e-3, &[("riser", "tan", 20239.006, [0.0, 0.0, 0.0, 142.5, 83.0, 14.7])]);
+    same("spacer", 5e-3, &[("spacer", "tan", 11071.886, [0.0, 0.0, 0.0, 22.0, 74.0, 34.0])]);
+    // Its wells' rims are chamfered into their square corners, where
+    // build123d's go round them: a tenth of a cubic millimeter between them.
+    same("frame_half", 0.15, &[("frame half", "tan", 106413.996, [0.0, 0.0, 0.0, 152.25, 216.5, 18.75])]);
+}

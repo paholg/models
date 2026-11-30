@@ -222,6 +222,49 @@ impl Profile {
         self.each(Outline::flipped)
     }
 
+    /// The same, in parts that overlap by `over`, each all in one and with
+    /// no hole: a region with holes is cut across through each one's
+    /// middle. To cut with, a part at a time, where a kernel won't take a
+    /// tool in several parts, or with many holes. `over` is less than half
+    /// as far as any hole is high.
+    pub fn strips(&self, over: f64) -> Result<Vec<Profile>, Failed> {
+        let alone = |region: &super::Region| Profile {
+            regions: vec![region.clone()],
+        };
+        let mut parts = Vec::new();
+        for region in &self.regions {
+            if region.holes.is_empty() {
+                parts.push(alone(region));
+                continue;
+            }
+            let whole = alone(region);
+            let [low, high] = whole.bounds();
+            let mut cuts: Vec<f64> = region
+                .holes
+                .iter()
+                .map(|hole| {
+                    let ends = path(hole).bounding_box();
+                    f64::midpoint(ends.y0, ends.y1)
+                })
+                .collect();
+            cuts.sort_by(f64::total_cmp);
+            cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+            cuts.insert(0, low.y - 1.0 - over);
+            cuts.push(high.y + 1.0 + over);
+            for span in cuts.windows(2) {
+                let strip = Profile::polygon(&[
+                    dvec2(low.x - 1.0, span[0] - over),
+                    dvec2(high.x + 1.0, span[0] - over),
+                    dvec2(high.x + 1.0, span[1] + over),
+                    dvec2(low.x - 1.0, span[1] + over),
+                ]);
+                let within = whole.intersection(&strip)?;
+                parts.extend(within.regions.iter().map(alone));
+            }
+        }
+        Ok(parts)
+    }
+
     /// Grown by `by`, or shrunk by a negative one, each side moved and
     /// every corner kept, sharp ones sharp: the same sides, for a loft from
     /// one to the other. Of lines and arcs, and by no more than leaves each
@@ -302,6 +345,51 @@ mod tests {
             let got = spread.area().unwrap();
             assert!((got - expect).abs() < 1e-6, "{by}: {got} isn't {expect}");
         }
+    }
+
+    #[test]
+    fn strips_are_the_same_shape_with_no_holes() {
+        // A slab with two rows of three holes, and a disc beside it.
+        let mut slab = Profile::polygon(&[
+            dvec2(0.0, 0.0),
+            dvec2(13.0, 0.0),
+            dvec2(13.0, 9.0),
+            dvec2(0.0, 9.0),
+        ]);
+        for (x, y) in [
+            (1.0, 1.0),
+            (5.0, 1.0),
+            (9.0, 1.0),
+            (1.0, 5.0),
+            (5.0, 5.0),
+            (9.0, 5.0),
+        ] {
+            let hole = Profile::polygon(&[
+                dvec2(x, y),
+                dvec2(x + 3.0, y),
+                dvec2(x + 3.0, y + 3.0),
+                dvec2(x, y + 3.0),
+            ]);
+            slab = slab.difference(&hole).unwrap();
+        }
+        let disc = Profile::circle(dvec2(20.0, 4.0), 2.0);
+        let both = Profile {
+            regions: [slab.regions.clone(), disc.regions.clone()].concat(),
+        };
+        let strips = both.strips(0.1).unwrap();
+        assert!(
+            strips
+                .iter()
+                .all(|s| s.regions.len() == 1 && s.regions[0].holes.is_empty())
+        );
+        // Three strips of the slab, and the disc.
+        assert_eq!(strips.len(), 4);
+        let mut all = Profile::default();
+        for strip in &strips {
+            all = all.union(strip).unwrap();
+        }
+        assert!((all.area().unwrap() - both.area().unwrap()).abs() < 1e-9);
+        assert_eq!(all.regions.iter().map(|r| r.holes.len()).sum::<usize>(), 6);
     }
 
     #[test]
