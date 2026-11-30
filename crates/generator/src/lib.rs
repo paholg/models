@@ -38,6 +38,7 @@ pub use svg::svg;
 pub static PROJECTS: &[&dyn Project] = &[
     &projects::card_box::Project,
     &projects::card_box_fits::Project,
+    &projects::dining_light_louver::Project,
     &projects::fox_in_the_forest_box::Project,
     &projects::jenga_box::Project,
     &projects::magic_octagon::Coins,
