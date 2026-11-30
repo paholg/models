@@ -158,8 +158,12 @@ fn outline(shape: &Profile, line: f64) -> Result<Profile, Failed> {
     shape.difference(&shape.offset(-line)?)
 }
 
-/// Traced from the same picture; open, its outline alone. Outlined before
-/// it's scaled, in the trace's own units, as build123d's had to be.
+/// Traced from the same picture; open, its outline alone.
+///
+/// Scaled, and then outlined. build123d's had to be outlined first, in the
+/// trace's own units, which here would leave it in thousands of sides: an
+/// offset's arcs are fitted to a thousandth of a unit, and stretched, each
+/// is fitted again.
 fn squiggle(open: bool) -> Result<Profile, Failed> {
     let traced = svg(SQUIGGLE).map_err(|why| Failed {
         doing: "squiggle",
@@ -170,12 +174,12 @@ fn squiggle(open: bool) -> Result<Profile, Failed> {
         CARD_W * SQUIGGLE_SIZE[0] / (hi.x - lo.x),
         CARD_W * SQUIGGLE_SIZE[1] / (hi.y - lo.y),
     );
+    let shape = traced.scaled(by);
     let shape = if open {
-        outline(&traced, SYMBOL_LINE * 2.0 / (by.x + by.y))?
+        outline(&shape, SYMBOL_LINE)?
     } else {
-        traced
+        shape
     };
-    let shape = shape.scaled(by);
     let [lo, hi] = shape.bounds();
     Ok(shape.moved(-(lo + hi) / 2.0))
 }

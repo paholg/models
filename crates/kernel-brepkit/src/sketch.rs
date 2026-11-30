@@ -10,6 +10,8 @@ use brepkit_topology::vertex::Vertex;
 use brepkit_topology::wire::{OrientedEdge, Wire};
 use brepkit_topology::{FaceId, Topology, WireId};
 use generator::{Outline, Plane, Region, Segment};
+use std::f64::consts::TAU;
+
 use glam::{DVec2, DVec3};
 
 /// Closer than this, two points of a profile are one.
@@ -76,6 +78,110 @@ pub fn arcs(outline: &Outline) -> Result<Vec<bool>, String> {
         })
         .collect()
 }
+
+/// Whether two regions of a profile, which don't overlap, may touch: by
+/// their corners and the middles of their sides, each against the other's
+/// sides. Regions with a Bézier are taken to, if their boxes do.
+pub fn touching(a: &Region, b: &Region) -> bool {
+    let outlines = |region: &'_ Region| -> Vec<(DVec2, Segment)> {
+        let all = std::iter::once(&region.outline).chain(&region.holes);
+        all.flat_map(tidied).collect()
+    };
+    let (a, b) = (outlines(a), outlines(b));
+    let bounds = |sides: &[(DVec2, Segment)]| {
+        // A side reaches no further than its ends, or, an arc, than its
+        // circle.
+        let mut lo = DVec2::splat(f64::MAX);
+        let mut hi = DVec2::splat(f64::MIN);
+        for &(from, segment) in sides {
+            let (low, high) = match segment {
+                Segment::Arc { center, .. } => {
+                    let r = DVec2::splat(from.distance(center));
+                    (center - r, center + r)
+                }
+                Segment::Quadratic { control, to } => {
+                    (from.min(control).min(to), from.max(control).max(to))
+                }
+                Segment::Cubic { control, to } => (
+                    from.min(control[0]).min(control[1]).min(to),
+                    from.max(control[0]).max(control[1]).max(to),
+                ),
+                Segment::Line { to } => (from.min(to), from.max(to)),
+            };
+            lo = lo.min(low);
+            hi = hi.max(high);
+        }
+        (lo, hi)
+    };
+    let ((alo, ahi), (blo, bhi)) = (bounds(&a), bounds(&b));
+    let reach = DVec2::splat(TOUCH);
+    if (alo - reach).cmpgt(bhi).any() || (blo - reach).cmpgt(ahi).any() {
+        return false;
+    }
+    let curved = |sides: &[(DVec2, Segment)]| {
+        let bezier = |s: &Segment| matches!(s, Segment::Quadratic { .. } | Segment::Cubic { .. });
+        sides.iter().any(|(_, s)| bezier(s))
+    };
+    if curved(&a) || curved(&b) {
+        return true;
+    }
+    // How far a point is from a line or an arc.
+    let from_side = |p: DVec2, (from, segment): (DVec2, Segment)| match segment {
+        Segment::Arc {
+            to,
+            center,
+            clockwise,
+        } => {
+            let (start, until) = if clockwise { (to, from) } else { (from, to) };
+            let (s, u, v) = (start - center, until - center, p - center);
+            let turn = |a: DVec2, b: DVec2| a.perp_dot(b).atan2(a.dot(b)).rem_euclid(TAU);
+            let whole = near(from, to);
+            if whole || turn(s, v) <= turn(s, u) {
+                (v.length() - s.length()).abs()
+            } else {
+                p.distance(from).min(p.distance(to))
+            }
+        }
+        _ => {
+            let to = end(&segment);
+            let along = to - from;
+            let t = ((p - from).dot(along) / along.length_squared()).clamp(0.0, 1.0);
+            p.distance(from + t * along)
+        }
+    };
+    // A side's start and its middle.
+    let samples = |&(from, segment): &(DVec2, Segment)| -> [DVec2; 2] {
+        let middle = match segment {
+            Segment::Arc {
+                to,
+                center,
+                clockwise,
+            } => {
+                let (s, u) = (from - center, to - center);
+                let mut sweep = s.perp_dot(u).atan2(s.dot(u)).rem_euclid(TAU);
+                if near(from, to) {
+                    sweep = TAU;
+                }
+                if clockwise {
+                    sweep -= TAU;
+                }
+                center + DVec2::from_angle(sweep / 2.0).rotate(s)
+            }
+            _ => from.midpoint(end(&segment)),
+        };
+        [from, middle]
+    };
+    let meets = |points: &[(DVec2, Segment)], sides: &[(DVec2, Segment)]| {
+        points
+            .iter()
+            .flat_map(samples)
+            .any(|p| sides.iter().any(|&side| from_side(p, side) < TOUCH))
+    };
+    meets(&a, &b) || meets(&b, &a)
+}
+
+/// Nearer than this, two regions touch.
+const TOUCH: f64 = 1e-6;
 
 fn near(a: DVec2, b: DVec2) -> bool {
     a.distance(b) < NEAR

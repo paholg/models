@@ -264,6 +264,12 @@ impl Solid {
         self.kernel.borrow().mesh(self.id, tolerance)
     }
 
+    /// The corners of the box round it, without its volume, which may be
+    /// slow to take.
+    pub fn bounds(&self) -> Result<[DVec3; 2], Failed> {
+        self.kernel.borrow().bounds(self.id)
+    }
+
     pub fn measure(&self) -> Result<Measure, Failed> {
         self.kernel.borrow().measure(self.id)
     }

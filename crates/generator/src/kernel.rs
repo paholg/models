@@ -147,6 +147,12 @@ pub trait Kernel {
 
     fn measure(&self, solid: SolidId) -> Result<Measure, Failed>;
 
+    /// The corners of the box round a solid, alone: its volume may be slow
+    /// to take.
+    fn bounds(&self, solid: SolidId) -> Result<[DVec3; 2], Failed> {
+        Ok(self.measure(solid)?.bounds)
+    }
+
     /// Closed, and within `tolerance` of the solid.
     fn mesh(&self, solid: SolidId, tolerance: f64) -> Result<Mesh, Failed>;
 

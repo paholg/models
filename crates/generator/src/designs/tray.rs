@@ -333,7 +333,7 @@ fn foot_cuts(draw: &Draw, edges: &[Edge], low: f64, c: f64) -> Result<Vec<Solid>
 /// the kernel's, all at once: brepkit fails it on the inserts here, and
 /// manages only some of their edges taken a group at a time.
 pub fn eased(draw: &Draw, body: &Solid, top: f64, foot: f64) -> Result<Solid, Failed> {
-    let low = body.measure()?.bounds[0].z;
+    let low = body.bounds()?[0].z;
     let under = |edge: &Edge| {
         let points = edge.ends.iter().chain([&edge.middle]);
         points.into_iter().all(|p| p.z < low + 1e-4)

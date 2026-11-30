@@ -189,7 +189,7 @@ pub(crate) fn audit(
     let (mut low, mut high) = (DVec3::MAX, DVec3::MIN);
     for solid in &solids {
         found(solid, &mut all)?;
-        let [a, b] = solid.measure()?.bounds;
+        let [a, b] = solid.bounds()?;
         (low, high) = (low.min(a), high.max(b));
     }
     let count = all.len();

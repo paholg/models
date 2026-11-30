@@ -23,7 +23,9 @@ use brepkit_operations::measure::{solid_bounding_box, solid_volume};
 use brepkit_operations::tessellate::tessellate_solid;
 use brepkit_operations::validate::{Severity, validate_solid};
 use brepkit_topology::builder::{make_face_from_wire, make_polygon_wire};
-use brepkit_topology::explorer::solid_edges;
+use brepkit_topology::explorer::{solid_edges, solid_faces};
+use brepkit_topology::shell::Shell;
+use brepkit_topology::solid::Solid;
 use brepkit_topology::{SolidId as Made, Topology};
 use generator::{
     Edge, EdgeId, EdgeKind, Face, Failed, Kernel, Measure, Mesh, Placed, Placement, SolidId,
@@ -194,12 +196,59 @@ impl Kernel for Brepkit {
             let prism =
                 brepkit_operations::extrude::extrude(&mut self.topo, face, along, depth.abs())
                     .map_err(|e| failed(doing, e))?;
-            prisms.push(self.keep_checked(doing, prism)?);
+            prisms.push(self.checked(doing, prism)?);
         }
+        let alone = |kernel: &mut Self, prism: Made| {
+            kernel.keep(Kept {
+                cut: prism,
+                whole: prism,
+            })
+        };
         match prisms[..] {
             [] => Err(failed(doing, "an empty profile")),
-            [prism] => Ok(prism),
-            _ => self.fuse(&prisms).map_err(|e| failed(doing, e.why)),
+            [prism] => Ok(alone(self, prism)),
+            // Regions that touch are fused, each lot of them; and the lots,
+            // which are apart, made one solid of all their faces, with no
+            // boolean to find that out. Fusing prisms that are apart is
+            // slow, and slower the more sides they have: 20 s for the four
+            // regions of the SET box's cards.
+            _ => {
+                let regions = &profile.profile.regions;
+                let mut lots: Vec<Vec<usize>> = Vec::new();
+                for i in 0..regions.len() {
+                    let (with, apart): (Vec<_>, Vec<_>) = lots.into_iter().partition(|lot| {
+                        lot.iter()
+                            .any(|&j| sketch::touching(&regions[i], &regions[j]))
+                    });
+                    let mut lot: Vec<usize> = with.into_iter().flatten().collect();
+                    lot.push(i);
+                    lots = apart;
+                    lots.push(lot);
+                }
+                let mut made = Vec::new();
+                for lot in &lots {
+                    made.push(match lot[..] {
+                        [one] => alone(self, prisms[one]),
+                        _ => {
+                            let each: Vec<SolidId> =
+                                lot.iter().map(|&i| alone(self, prisms[i])).collect();
+                            self.fuse(&each).map_err(|e| failed(doing, e.why))?
+                        }
+                    });
+                }
+                if let [one] = made[..] {
+                    return Ok(one);
+                }
+                let mut faces = Vec::new();
+                for &lot in &made {
+                    let lot = self.kept(doing, lot)?.whole;
+                    faces.extend(solid_faces(&self.topo, lot).map_err(|e| failed(doing, e))?);
+                }
+                let shell = Shell::new(faces).map_err(|e| failed(doing, e))?;
+                let shell = self.topo.add_shell(shell);
+                let all = self.topo.add_solid(Solid::new(shell, Vec::new()));
+                self.keep_checked(doing, all)
+            }
         }
     }
 
@@ -383,6 +432,14 @@ impl Kernel for Brepkit {
             volume,
             bounds: [corner(bounds.min), corner(bounds.max)],
         })
+    }
+
+    fn bounds(&self, solid: SolidId) -> Result<[DVec3; 2], Failed> {
+        let doing = "bounds";
+        let solid = self.kept(doing, solid)?.whole;
+        let bounds = solid_bounding_box(&self.topo, solid).map_err(|e| failed(doing, e))?;
+        let corner = |p: brepkit_math::vec::Point3| DVec3::new(p.x(), p.y(), p.z());
+        Ok([corner(bounds.min), corner(bounds.max)])
     }
 
     fn mesh(&self, solid: SolidId, tolerance: f64) -> Result<Mesh, Failed> {
