@@ -61,6 +61,13 @@ impl Draw {
         Ok(self.solid(id))
     }
 
+    /// A solid of flat triangles, each three of the points, counter-
+    /// clockwise seen from outside it.
+    pub fn facets(&self, points: &[DVec3], triangles: &[[u32; 3]]) -> Result<Solid, Failed> {
+        let id = self.kernel.borrow_mut().facets(points, triangles)?;
+        Ok(self.solid(id))
+    }
+
     /// Smoothly through sections, each all in one and with as many corners
     /// as the rest: and on to `apex`, where it closes to a point.
     pub fn skin(&self, sections: &[Placed], apex: Option<DVec3>) -> Result<Solid, Failed> {

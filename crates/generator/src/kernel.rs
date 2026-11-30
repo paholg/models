@@ -26,6 +26,17 @@ pub struct Failed {
     pub why: String,
 }
 
+/// Why a kernel fails that leaves nothing: shapes that share nothing have
+/// nothing in common.
+pub const NOTHING: &str = "nothing is left";
+
+impl Failed {
+    /// Whether for want of anything left.
+    pub fn left_nothing(&self) -> bool {
+        self.why == NOTHING
+    }
+}
+
 /// An edge, as a project picks edges by.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Edge {
@@ -135,6 +146,10 @@ pub trait Kernel {
     /// as the rest, from the first to the last: and on to `apex`, where it
     /// closes to a point. Smooth from section to section, not round each.
     fn skin(&mut self, sections: &[Placed], apex: Option<DVec3>) -> Result<SolidId, Failed>;
+
+    /// A solid of flat triangles, each three of the points, counter-
+    /// clockwise seen from outside it: which close, and don't cross.
+    fn facets(&mut self, points: &[DVec3], triangles: &[[u32; 3]]) -> Result<SolidId, Failed>;
 
     /// A solid `by` times its size, more than nothing, about a point.
     fn scaled(&mut self, solid: SolidId, by: f64, about: DVec3) -> Result<SolidId, Failed>;

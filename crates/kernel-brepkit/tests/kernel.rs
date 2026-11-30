@@ -270,6 +270,35 @@ fn skins_sections_smoothly_to_a_point_and_scales() {
 }
 
 #[test]
+fn facets_close_to_a_solid() {
+    let mut kernel = Brepkit::new();
+    // A pyramid on a square of 2, 3 high.
+    let points = [
+        dvec3(0.0, 0.0, 0.0),
+        dvec3(2.0, 0.0, 0.0),
+        dvec3(2.0, 2.0, 0.0),
+        dvec3(0.0, 2.0, 0.0),
+        dvec3(1.0, 1.0, 3.0),
+    ];
+    let triangles = [
+        [0, 2, 1],
+        [0, 3, 2],
+        [0, 1, 4],
+        [1, 2, 4],
+        [2, 3, 4],
+        [3, 0, 4],
+    ];
+    let pyramid = kernel.facets(&points, &triangles).unwrap();
+    assert_near(volume(&kernel, pyramid), 4.0, 1e-9);
+    // Cut like any other.
+    let top = block(&mut kernel, [-1.0, -1.0, 1.5], [3.0, 3.0, 4.0]);
+    let frustum = kernel.cut(pyramid, &[top]).unwrap();
+    assert_near(volume(&kernel, frustum), 4.0 - 0.5, 1e-9);
+    // Open, it's no solid.
+    assert!(kernel.facets(&points, &triangles[..5]).is_err());
+}
+
+#[test]
 fn revolves_a_profile_about_an_axis() {
     let mut kernel = Brepkit::new();
     // A rectangle up the z axis, from 1 to 2 out of it, 3 high.

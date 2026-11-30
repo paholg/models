@@ -57,3 +57,48 @@ fn what_goes_with_a_ghost_is_build123ds() {
         ("press 0.3", "white", 1431.101, [48.5, -7.9, 0.0, 64.3, 7.9, 11.0]),
     ]);
 }
+
+/// A ghost: not build123d's to the cubic millimeter, whose are 20351.227,
+/// 14.148 and 1740.918. Its skin is flat from point to point, where
+/// build123d's is smooth through the same points: a thousandth less of it.
+/// And build123d measures a shape with curved sides loosely: its mouth's
+/// prism, 7914.6, where its outline's area by its depth is 7640.6, which
+/// this one's is. Each of the tools it's cut with is build123d's to a
+/// thousandth, where build123d's can be measured.
+#[test]
+#[rustfmt::skip]
+fn a_ghost_is_build123ds_as_near_as_its_skin_is() {
+    same("happy", 0.5, &[
+        ("sheet", "white", 20304.44, [-18.9052, -18.6156, 0.0, 18.9052, 18.6156, 40.4236]),
+        ("eyes", "black", 14.123, [-7.5939, -12.8225, 30.5533, 7.5939, -9.2024, 33.0236]),
+        ("mouth", "black", 1625.15, [-13.8068, -15.3944, 11.1648, 13.8068, 0.0, 25.2103]),
+    ]);
+}
+
+/// A ghost draws in its three pieces, standing on the bed: taller for a
+/// mouth that's higher.
+#[test]
+fn the_hardest_ghosts_draw() {
+    let printer = Printer {
+        toolheads: 4,
+        bed: DVec3::splat(270.0),
+        nozzle: 0.4,
+        variants: 8,
+    };
+    let design = Project.design(&Default::default(), &printer).unwrap();
+    assert_eq!(design.plates[0].len(), 20);
+    let draw = Draw::new(Brepkit::new());
+    // Those brepkit is hardest to have cut: the spiral eyes, the smirk's
+    // slot and the frown's corners. All twenty take minutes.
+    for name in ["dizzy", "sleepy", "sad"] {
+        let object = design.objects.iter().find(|o| o.name == name).unwrap();
+        let pieces = (object.draw)(&draw).unwrap_or_else(|failed| panic!("{name}: {failed}"));
+        let names: Vec<&str> = pieces.iter().map(|piece| piece.name.as_str()).collect();
+        assert_eq!(names, ["sheet", "eyes", "mouth"], "{name}");
+        let [lo, hi] = pieces[0].solid.bounds().unwrap();
+        assert!(
+            lo.z.abs() < 1e-9 && (40.0..43.0).contains(&hi.z),
+            "{name}: {lo} {hi}"
+        );
+    }
+}

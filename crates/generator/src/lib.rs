@@ -29,7 +29,9 @@ pub use audit::{Finding, Kind, Skip, Skips, Spot};
 pub use design::{ArrangeFn, Design, DrawFn, Object, Piece, View};
 pub use fits::{Fit, Printed};
 pub use generate::{Error, File, Generated, Outputs, Progress, Request, generate};
-pub use kernel::{Edge, EdgeId, EdgeKind, Face, Failed, Kernel, Measure, Mesh, Side, SolidId};
+pub use kernel::{
+    Edge, EdgeId, EdgeKind, Face, Failed, Kernel, Measure, Mesh, NOTHING, Side, SolidId,
+};
 pub use place::{Placement, Plane};
 pub use printer::Printer;
 pub use profile::{Outline, Placed, Profile, Region, Segment};

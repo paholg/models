@@ -75,7 +75,15 @@ pub(crate) fn fits(view: &str, pieces: &[Piece]) -> Result<Vec<Fit>, Failed> {
                 continue;
             }
             // One may be right inside the other, and so far from its faces.
-            let overlap = within(i, j)? || within(j, i)?;
+            // And a point may be taken for inside a solid it's beside,
+            // where what it's sighted along runs through the solid's
+            // edges, as it does in one of many flats: so what's found is
+            // made sure of, by what the two share.
+            let overlap = (within(i, j)? || within(j, i)?)
+                && match sitting[i].common(&sitting[j]) {
+                    Err(failed) => !failed.left_nothing(),
+                    Ok(_) => true,
+                };
             let (gap, [at, _]) = sitting[j].apart(&sitting[i])?;
             if overlap || (gap > TOUCH && gap < REACH) {
                 found.push(Fit {

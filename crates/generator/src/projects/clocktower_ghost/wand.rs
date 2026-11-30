@@ -14,6 +14,7 @@ use crate::{Draw, Failed, FontStyle, Piece, Placement, Plane, Profile, Solid, te
 /// off: as measured.
 pub const PENCIL_FLATS: f64 = 7.0;
 pub const PENCIL_CORNERS: f64 = 7.5;
+const WAND_L: f64 = 180.0;
 /// The pencil goes in by its plain end, its dipped end out.
 pub const SOCKET_DEPTH: f64 = 11.0;
 /// Around the pencil's corners.
@@ -140,6 +141,70 @@ pub fn socket_through(draw: &Draw, press: f64, z0: f64, z1: f64) -> Result<Vec<S
     parts(&socket_parts(press, true)?)
         .map(|part| draw.up(&part, z0, z1 - z0))
         .collect()
+}
+
+/// What cuts the pencil's socket, open at z = 0, under a roof that closes
+/// in at 45°, to print without support.
+pub fn socket(draw: &Draw, press: f64) -> Result<Vec<Solid>, Failed> {
+    let mut cuts = socket_through(draw, press, -1.0, SOCKET_DEPTH)?;
+    // The outline above the springs isn't quite convex, which sides
+    // leaning in can't keep to: so its hull's lean in, within it. The hull
+    // is of the rooms' outside corners.
+    let outline = socket_parts(press, false)?;
+    let g = PENCIL_FLATS / 2.0 - press;
+    let corner = dvec2(g + SPRING_T + SPRING_GAP, SPRING_SPAN / 2.0);
+    let hull: Vec<DVec2> = (0..3)
+        .flat_map(|i| {
+            let turn = DVec2::from_angle((90.0 + 120.0 * f64::from(i)).to_radians());
+            [dvec2(corner.x, -corner.y), corner].map(|p| turn.rotate(p))
+        })
+        .collect();
+    // How far in its sides close on its middle.
+    let sides = |k: usize| (hull[k], hull[(k + 1) % hull.len()]);
+    let inradius = (0..hull.len())
+        .map(|k| {
+            let (p, q) = sides(k);
+            p.perp_dot(q).abs() / p.distance(q)
+        })
+        .fold(f64::MAX, f64::min);
+    let rise = inradius - 0.01;
+    let mut leans = Vec::new();
+    for k in 0..hull.len() {
+        let (p, q) = sides(k);
+        let along = (q - p).normalize();
+        let inward = along.perp();
+        // What's outside a side's lean: as far in as it's high.
+        let outside = Profile::polygon(&[
+            dvec2(-2.0, SOCKET_DEPTH),
+            dvec2(0.0, SOCKET_DEPTH),
+            dvec2(rise + 1.0, SOCKET_DEPTH + rise + 1.0),
+            dvec2(-2.0, SOCKET_DEPTH + rise + 1.0),
+        ]);
+        let plane = Plane {
+            origin: (p - 20.0 * along).extend(0.0),
+            x: inward.extend(0.0),
+            y: DVec3::Z,
+        };
+        leans.push(draw.extrude(&outline_on(&outside, plane), 40.0 + p.distance(q))?);
+    }
+    cuts.push(carve(draw.up(&outline, SOCKET_DEPTH, rise)?, &leans)?);
+    Ok(cuts)
+}
+
+fn outline_on(shape: &Profile, plane: Plane) -> crate::Placed {
+    shape.clone().on(plane)
+}
+
+/// The pencil, its corners rounded off, in the socket.
+pub fn pencil(draw: &Draw) -> Result<Solid, Failed> {
+    // Its flats `PENCIL_FLATS` apart, three of them the springs'.
+    let r = PENCIL_FLATS / 2.0 / (PI / 6.0).cos();
+    let corners: Vec<DVec2> = (0..6)
+        .map(|k| r * DVec2::from_angle(f64::from(k) * PI / 3.0))
+        .collect();
+    let section = Profile::polygon(&corners)
+        .intersection(&Profile::circle(DVec2::ZERO, PENCIL_CORNERS / 2.0))?;
+    draw.up(&section, SOCKET_DEPTH - WAND_L, WAND_L)
 }
 
 /// The socket alone, in a collar, at each of `FIT_PRESS`, with dots to

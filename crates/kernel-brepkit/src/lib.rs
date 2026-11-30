@@ -95,7 +95,7 @@ impl Brepkit {
     /// A solid brepkit made, if it is one.
     fn checked(&self, doing: &'static str, made: Made) -> Result<Made, Failed> {
         if self.topo.is_empty_solid(made) {
-            return Err(failed(doing, "nothing is left"));
+            return Err(failed(doing, generator::NOTHING));
         }
         let report = validate_solid(&self.topo, made).map_err(|e| failed(doing, e))?;
         let wrong: Vec<&str> = report
@@ -267,6 +267,22 @@ impl Kernel for Brepkit {
         let made =
             brepkit_operations::loft::loft_smooth_with_points(&mut self.topo, &faces, None, apex)
                 .map_err(|e| failed(doing, e))?;
+        self.keep_checked(doing, made)
+    }
+
+    fn facets(&mut self, points: &[DVec3], triangles: &[[u32; 3]]) -> Result<SolidId, Failed> {
+        let doing = "facets";
+        let mesh = brepkit_operations::tessellate::TriangleMesh {
+            positions: points
+                .iter()
+                .map(|p| brepkit_math::vec::Point3::new(p.x, p.y, p.z))
+                .collect(),
+            // Not read: a triangle faces the way its corners turn.
+            normals: vec![brepkit_math::vec::Vec3::new(0.0, 0.0, 1.0); points.len()],
+            indices: triangles.iter().flatten().copied().collect(),
+        };
+        let made = brepkit_io::stl::import::import_mesh(&mut self.topo, &mesh, 1e-7)
+            .map_err(|e| failed(doing, e))?;
         self.keep_checked(doing, made)
     }
 
