@@ -134,3 +134,26 @@ fn the_default_box_is_build123ds() {
         );
     }
 }
+
+#[test]
+fn it_generates_a_slicer_project_of_each_object_and_of_the_plates() {
+    let mut request = request(Value::Null, None);
+    request.want.orca = true;
+    let made = generate(&request, Brepkit::new(), &|_| {}).unwrap();
+    let names: Vec<&str> = made.files.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["panels.step", "panels.3mf", "plates.3mf", "assembly.step"]
+    );
+    assert!(made.files[1].bytes.starts_with(b"PK"));
+    assert!(made.warnings.is_empty(), "{:?}", made.warnings);
+    // Without all that goes on them, no plates.
+    request.only = Some(vec!["panels".into()]);
+    assert_eq!(
+        generate(&request, Brepkit::new(), &|_| {})
+            .unwrap()
+            .files
+            .len(),
+        3
+    );
+}

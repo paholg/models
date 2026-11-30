@@ -25,7 +25,7 @@ use brepkit_operations::validate::{Severity, validate_solid};
 use brepkit_topology::builder::{make_face_from_wire, make_polygon_wire};
 use brepkit_topology::explorer::solid_edges;
 use brepkit_topology::{SolidId as Made, Topology};
-use generator::{Edge, EdgeId, Failed, Kernel, Measure, Mesh, Placed, Placement, SolidId};
+use generator::{Edge, EdgeId, Face, Failed, Kernel, Measure, Mesh, Placed, Placement, SolidId};
 use glam::DVec3;
 
 /// How far a volume's triangles may be from the faces brepkit measures by
@@ -337,6 +337,12 @@ impl Kernel for Brepkit {
         let doing = "edges";
         let solid = self.kept(doing, solid)?.whole;
         edges::of(&self.topo, solid).map_err(|e| failed(doing, e))
+    }
+
+    fn faces(&self, solid: SolidId) -> Result<Vec<Face>, Failed> {
+        let doing = "faces";
+        let solid = self.kept(doing, solid)?.whole;
+        edges::faces(&self.topo, solid, MEASURED_WITHIN).map_err(|e| failed(doing, e))
     }
 
     fn measure(&self, solid: SolidId) -> Result<Measure, Failed> {

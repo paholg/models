@@ -32,10 +32,25 @@ pub struct Edge {
     pub id: EdgeId,
     pub kind: EdgeKind,
     pub ends: [DVec3; 2],
+    /// Halfway along it.
+    pub middle: DVec3,
     pub length: f64,
     /// Whether its faces meet in a ridge, not a valley; none where they meet
     /// smoothly.
     pub convex: Option<bool>,
+    /// How far its faces' normals turn across it, there, in degrees: 90 at
+    /// a box's edge, 45 at a chamfer's.
+    pub turn: f64,
+}
+
+/// A face, as an audit looks faces over.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Face {
+    pub area: f64,
+    /// Among its corners.
+    pub at: DVec3,
+    /// The corners of the box round its own.
+    pub bounds: [DVec3; 2],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +120,8 @@ pub trait Kernel {
     fn placed(&mut self, solid: SolidId, by: &Placement) -> Result<SolidId, Failed>;
 
     fn edges(&self, solid: SolidId) -> Result<Vec<Edge>, Failed>;
+
+    fn faces(&self, solid: SolidId) -> Result<Vec<Face>, Failed>;
 
     fn measure(&self, solid: SolidId) -> Result<Measure, Failed>;
 

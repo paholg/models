@@ -37,8 +37,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::{
-    Draw, DrawFn, Failed, Invalid, Object, OrcaSettings, Piece, Placement, Plane, Profile, Solid,
-    SurfacePattern, Tuning, WallGenerator,
+    Draw, DrawFn, Failed, Invalid, Object, OrcaSettings, Piece, Placement, Plane, Profile, Skip,
+    Solid, SurfacePattern, Tuning, WallGenerator,
 };
 
 /// On the bed: between a wall's body and lid pieces, and between panels.
@@ -649,10 +649,11 @@ pub fn to_print(name: &str, description: &str, draw: Box<DrawFn>) -> Object {
                  panels' corners. Untested.",
             ),
         ],
-        // Sharp on purpose: the seam, which closes flush outside; the
-        // magnets' pockets, which they fill; and the mitres' ends at the
-        // box's corners.
-        skip_audit: Vec::new(),
+        // So only slivers are looked for.
+        skip_audit: vec![Skip::any_sharp(
+            "Sharp on purpose: the seam, which closes flush outside; the magnets' pockets, \
+             which they fill; and the mitres' ends at the box's corners.",
+        )],
     }
 }
 

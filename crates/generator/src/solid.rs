@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
 
-use crate::{Edge, Failed, Kernel, Measure, Placed, Placement, SolidId};
+use crate::{Edge, Face, Failed, Kernel, Measure, Mesh, Placed, Placement, SolidId};
 
 type Shared = Rc<RefCell<dyn Kernel>>;
 
@@ -65,6 +65,11 @@ impl Draw {
 }
 
 impl Draw {
+    /// Triangles within `tolerance` of a solid.
+    pub(crate) fn mesh(&self, solid: &Solid, tolerance: f64) -> Result<Mesh, Failed> {
+        self.kernel.borrow().mesh(solid.id, tolerance)
+    }
+
     /// A STEP file of these.
     pub(crate) fn step(&self, solids: &[Solid]) -> Result<Vec<u8>, Failed> {
         let ids: Vec<SolidId> = solids.iter().map(|s| s.id).collect();
@@ -108,6 +113,10 @@ impl Solid {
 
     pub fn edges(&self) -> Result<Vec<Edge>, Failed> {
         self.kernel.borrow().edges(self.id)
+    }
+
+    pub fn faces(&self) -> Result<Vec<Face>, Failed> {
+        self.kernel.borrow().faces(self.id)
     }
 
     /// The edges `pick` takes, chamfered.

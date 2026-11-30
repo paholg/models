@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+use crate::audit;
+use crate::slicer::{self, Laid};
 use crate::{
     Draw, Failed, Invalid, Kernel, Object, Piece, Printer, Project, Solid, Spot, Tuning, View,
 };
@@ -25,7 +27,8 @@ pub struct Request<'a> {
 pub struct Outputs {
     /// A STEP file of each object and view.
     pub step: bool,
-    /// A slicer project of each object, and one of the plates.
+    /// A slicer project of each object, and one of the design's plates, if
+    /// every object on them is drawn.
     pub orca: bool,
     /// Look each object over for sharp edges and slivers.
     pub audit: bool,
@@ -37,8 +40,13 @@ pub struct Generated {
     pub files: Vec<File>,
     /// Empty unless an audit was asked for, or it found nothing.
     pub spots: Vec<Spot>,
+    /// How many findings the objects' `skip_audit` passed over.
+    pub skipped: usize,
     /// What to set by hand, the design's and each drawn object's.
     pub tuning: Vec<Tuning>,
+    /// What was made, but not quite as asked: a color with no tool head of
+    /// its own, say.
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,9 +71,6 @@ pub enum Error {
     Unknown(String),
     #[error("{name}: {failed}")]
     Failed { name: String, failed: Failed },
-    /// Asked for what isn't written yet.
-    #[error("{0} isn't something this does yet")]
-    NotYet(&'static str),
 }
 
 /// A STEP file of pieces, each where it sits when assembled.
@@ -86,12 +91,6 @@ pub fn generate(
     kernel: impl Kernel + 'static,
     progress: &dyn Fn(Progress),
 ) -> Result<Generated, Error> {
-    if request.want.orca {
-        return Err(Error::NotYet("a slicer project"));
-    }
-    if request.want.audit {
-        return Err(Error::NotYet("an audit"));
-    }
     let design = request.project.design(&request.params, &request.printer)?;
     let named = |name: &str| {
         request
@@ -131,6 +130,7 @@ pub fn generate(
         move |failed| Error::Failed { name, failed }
     };
     let mut drawn: BTreeMap<String, Vec<Piece>> = BTreeMap::new();
+    let mut laid = Vec::new();
     for object in design.objects.iter().filter(|o| wanted(o)) {
         let name = &object.name;
         progress(Progress::Drawing { name: name.clone() });
@@ -139,9 +139,34 @@ pub fn generate(
             let file = step(&draw, name, &pieces).map_err(failed(name))?;
             generated.files.push(file);
         }
+        if request.want.orca {
+            let one = Laid::new(&draw, &design, object, &pieces).map_err(failed(name))?;
+            laid.push(one);
+        }
+        if request.want.audit {
+            let audited =
+                audit::audit(&draw, name, &pieces, &object.skip_audit).map_err(failed(name))?;
+            generated.spots.extend(audited.spots);
+            generated.skipped += audited.skipped;
+            if audited.apart.is_some() {
+                generated.warnings.push(format!(
+                    "the pieces of {name} don't make one solid as they sit ({}), so each was \
+                     audited alone: where they meet may be listed as sharp",
+                    audited.apart.as_deref().unwrap_or_default()
+                ));
+            }
+        }
         generated.tuning.extend(object.tuning.iter().cloned());
         drawn.insert(name.clone(), pieces);
         progress(Progress::Drawn { name: name.clone() });
+    }
+    if request.want.orca {
+        // The plates, unless some of what goes on them wasn't drawn.
+        let on_plates = design.plates.iter().flatten();
+        let plates = on_plates.clone().all(|name| drawn.contains_key(name));
+        let (files, warnings) = slicer::projects(&laid, &design, &request.printer, plates)?;
+        generated.files.extend(files);
+        generated.warnings.extend(warnings);
     }
     for view in views {
         let name = &view.name;

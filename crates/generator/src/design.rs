@@ -13,17 +13,31 @@ pub type DrawFn = dyn Fn(&Draw) -> Result<Vec<Piece>, Failed>;
 pub type ArrangeFn = dyn Fn(&Draw, &BTreeMap<String, Vec<Piece>>) -> Result<Vec<Piece>, Failed>;
 
 /// What a project makes of its parameters. Nothing in it is drawn yet.
-#[derive(Default)]
 pub struct Design {
     pub objects: Vec<Object>,
     pub views: Vec<View>,
     /// The names of the objects to print together, a plate each; a group that
     /// doesn't fit one plate goes on several.
     pub plates: Vec<Vec<String>>,
+    /// How far apart objects go on a plate.
+    pub plate_gap: f64,
     /// Applied to every object.
     pub settings: OrcaSettings,
     /// What to set by hand before printing any of it.
     pub tuning: Vec<Tuning>,
+}
+
+impl Default for Design {
+    fn default() -> Self {
+        Self {
+            objects: Vec::new(),
+            views: Vec::new(),
+            plates: Vec::new(),
+            plate_gap: 5.0,
+            settings: OrcaSettings::default(),
+            tuning: Vec::new(),
+        }
+    }
 }
 
 /// Something to print: one or more pieces, which a slicer shows as one

@@ -228,8 +228,18 @@ impl Generate {
                 .with_context(|| format!("writing {}", path.display()))?;
             println!("{}", path.display());
         }
-        for spot in &generated.spots {
-            println!("{}: {} at {}", spot.object, spot.what, spot.at);
+        if self.want.contains(&Want::Audit) {
+            for spot in &generated.spots {
+                println!("{} {spot}", spot.object);
+            }
+            let passed = match generated.skipped {
+                0 => String::new(),
+                n => format!(", {n} findings passed over"),
+            };
+            println!("{} spots{passed}", generated.spots.len());
+        }
+        for warning in &generated.warnings {
+            eprintln!("warning: {warning}");
         }
         if !generated.tuning.is_empty() {
             eprintln!("\nTo set by hand:");

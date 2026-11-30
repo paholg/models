@@ -3,12 +3,12 @@
 use std::collections::HashMap;
 
 use brepkit_math::vec::{Point3, Vec3};
-use brepkit_operations::measure::edge_length;
+use brepkit_operations::measure::{edge_length, face_area};
 use brepkit_topology::edge::EdgeCurve;
 use brepkit_topology::explorer::{solid_edges, solid_faces};
 use brepkit_topology::face::FaceSurface;
 use brepkit_topology::{FaceId, SolidId, Topology};
-use generator::{Edge, EdgeId, EdgeKind};
+use generator::{Edge, EdgeId, EdgeKind, Face};
 use glam::DVec3;
 
 /// Faces whose normals are this near parallel meet smoothly: the sine of
@@ -49,7 +49,7 @@ pub fn of(topo: &Topology, solid: SolidId) -> Result<Vec<Edge>, String> {
         if to < from {
             along = -along;
         }
-        let convex = match uses.get(&id.index()).map(Vec::as_slice) {
+        let (convex, turn) = match uses.get(&id.index()).map(Vec::as_slice) {
             Some(&[a, b]) => convex(topo, at, along, a, b)?,
             _ => return Err(format!("edge {} isn't between two faces", id.index())),
         };
@@ -57,8 +57,10 @@ pub fn of(topo: &Topology, solid: SolidId) -> Result<Vec<Edge>, String> {
             id: EdgeId(id.index() as u64),
             kind,
             ends: [start, end].map(|p| DVec3::new(p.x(), p.y(), p.z())),
+            middle: DVec3::new(at.x(), at.y(), at.z()),
             length: edge_length(topo, id).map_err(|e| e.to_string())?,
             convex,
+            turn,
         });
     }
     Ok(edges)
@@ -86,18 +88,20 @@ fn outward(topo: &Topology, face: FaceId, at: Point3) -> Result<(Vec3, bool), St
 /// which runs `along` there. A face's wire keeps the face on its left, seen
 /// from where its surface's own normal points: so the first face lies to one
 /// side of the edge, and it's a ridge if the second's normal leans away from
-/// there. Both faces are asked, and must agree.
+/// there. Both faces are asked, and must agree. And how far their normals
+/// turn across it, in degrees.
 fn convex(
     topo: &Topology,
     at: Point3,
     along: Vec3,
     a: Use,
     b: Use,
-) -> Result<Option<bool>, String> {
+) -> Result<(Option<bool>, f64), String> {
     let (normal_a, own_a) = outward(topo, a.0, at)?;
     let (normal_b, own_b) = outward(topo, b.0, at)?;
+    let turn = normal_a.dot(normal_b).clamp(-1.0, 1.0).acos().to_degrees();
     if normal_a.cross(normal_b).length() < SMOOTH {
-        return Ok(None);
+        return Ok((None, turn));
     }
     let ridge = |(_, forward): Use, normal: Vec3, own: bool, other: Vec3| {
         let runs = if forward == own { along } else { -along };
@@ -108,5 +112,36 @@ fn convex(
     if by_a != by_b {
         return Err("an edge's faces don't agree on which way it bends".into());
     }
-    Ok(Some(by_a))
+    Ok((Some(by_a), turn))
+}
+
+/// A solid's faces, as an audit looks them over.
+pub fn faces(topo: &Topology, solid: SolidId, within: f64) -> Result<Vec<Face>, String> {
+    let mut faces = Vec::new();
+    for face in solid_faces(topo, solid).map_err(|e| e.to_string())? {
+        let data = topo.face(face).map_err(|e| e.to_string())?;
+        let mut corners = Vec::new();
+        for edge in topo
+            .wire(data.outer_wire())
+            .map_err(|e| e.to_string())?
+            .edges()
+        {
+            let edge = topo.edge(edge.edge()).map_err(|e| e.to_string())?;
+            let p = topo
+                .vertex(edge.start())
+                .map_err(|e| e.to_string())?
+                .point();
+            corners.push(DVec3::new(p.x(), p.y(), p.z()));
+        }
+        let Some(low) = corners.iter().copied().reduce(DVec3::min) else {
+            return Err("a face has no edges".into());
+        };
+        let high = corners.iter().copied().fold(low, DVec3::max);
+        faces.push(Face {
+            area: face_area(topo, face, within).map_err(|e| e.to_string())?,
+            at: corners.iter().sum::<DVec3>() / corners.len() as f64,
+            bounds: [low, high],
+        });
+    }
+    Ok(faces)
 }
