@@ -64,6 +64,19 @@ pub fn corners(outline: &Outline, plane: &Plane) -> Result<Vec<Point3>, String> 
     Ok(points.into_iter().map(|p| point(plane.at(p))).collect())
 }
 
+/// Which of an outline's sides are arcs, in order, as its wire has them; or
+/// why it has others than lines and arcs.
+pub fn arcs(outline: &Outline) -> Result<Vec<bool>, String> {
+    tidied(outline)
+        .iter()
+        .map(|(_, segment)| match segment {
+            Segment::Line { .. } => Ok(false),
+            Segment::Arc { .. } => Ok(true),
+            _ => Err("a section has a side that's neither straight nor an arc".to_string()),
+        })
+        .collect()
+}
+
 fn near(a: DVec2, b: DVec2) -> bool {
     a.distance(b) < NEAR
 }

@@ -40,4 +40,7 @@ pub static PROJECTS: &[&dyn Project] = &[
     &projects::card_box_fits::Project,
     &projects::fox_in_the_forest_box::Project,
     &projects::jenga_box::Project,
+    &projects::magic_octagon::Coins,
+    &projects::magic_octagon::Thirds,
+    &projects::magic_octagon::Gold,
 ];

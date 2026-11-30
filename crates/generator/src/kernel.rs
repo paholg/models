@@ -115,8 +115,9 @@ pub trait Kernel {
     /// if `depth` is negative. Whichever way its outlines turn.
     fn extrude(&mut self, profile: &Placed, depth: f64) -> Result<SolidId, Failed>;
 
-    /// Through outlines of as many points each, joined point to point by flat
-    /// faces.
+    /// Through outlines of lines and arcs, alike in how many sides each has
+    /// and which are arcs, joined side to side: lines by flat faces, arcs by
+    /// ruled ones.
     fn loft(&mut self, sections: &[Placed]) -> Result<SolidId, Failed>;
 
     /// One solid of several, which must come to one piece. Of one, a copy.

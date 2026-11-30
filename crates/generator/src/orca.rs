@@ -83,6 +83,7 @@ impl OrcaSettings {
             SurfacePattern::MonotonicLine => "monotonicline",
             SurfacePattern::OctagramSpiral => "octagramspiral",
             SurfacePattern::ArchimedeanChords => "archimedeanchords",
+            SurfacePattern::HilbertCurve => "hilbertcurve",
         };
         let walls = |walls: WallGenerator| match walls {
             WallGenerator::Classic => "classic",
@@ -126,6 +127,11 @@ impl OrcaSettings {
             "solid_infill_direction",
             Level::Part,
             self.solid_infill_direction.map(number),
+        );
+        set(
+            "bottom_layer_direction",
+            Level::Part,
+            self.bottom_layer_direction.map(number),
         );
         set(
             "align_infill_direction_to_model",
@@ -530,6 +536,7 @@ mod tests {
             .top_surface_pattern(SurfacePattern::MonotonicLine)
             .wall_generator(WallGenerator::Arachne)
             .solid_infill_direction(122.0054)
+            .bottom_layer_direction(90.0)
             .align_infill_direction_to_model(true)
             .build()
             .listed();
@@ -542,10 +549,11 @@ mod tests {
             top_surface_pattern: _,
             wall_generator: _,
             solid_infill_direction: _,
+            bottom_layer_direction: _,
             align_infill_direction_to_model: _,
             pauses: _,
         } = OrcaSettings::default();
-        assert_eq!(all.len(), 7);
+        assert_eq!(all.len(), 8);
         all
     }
 
@@ -559,6 +567,7 @@ mod tests {
             ("top_surface_pattern", "monotonicline"),
             ("wall_generator", "arachne"),
             ("solid_infill_direction", "122.0054"),
+            ("bottom_layer_direction", "90"),
             ("align_infill_direction_to_model", "1"),
         ];
         let expect: Vec<(&str, String)> = expect.map(|(k, v)| (k, v.to_string())).to_vec();

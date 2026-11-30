@@ -7,7 +7,7 @@ use std::rc::Rc;
 use glam::{DVec2, DVec3};
 
 use crate::{
-    Edge, Face, Failed, Kernel, Measure, Mesh, Placed, Placement, Plane, Profile, SolidId,
+    Edge, Face, Failed, Kernel, Measure, Mesh, Placed, Placement, Plane, Profile, Region, SolidId,
 };
 
 type Shared = Rc<RefCell<dyn Kernel>>;
@@ -53,8 +53,8 @@ impl Draw {
         Ok(self.solid(id))
     }
 
-    /// Through outlines of as many points each, joined point to point by flat
-    /// faces.
+    /// Through outlines of lines and arcs, alike in how many sides each has
+    /// and which are arcs, joined side to side.
     pub fn loft(&self, sections: &[Placed]) -> Result<Solid, Failed> {
         let id = self.kernel.borrow_mut().loft(sections)?;
         Ok(self.solid(id))
@@ -73,6 +73,84 @@ impl Draw {
             ..Plane::XY
         };
         self.extrude(&Profile::polygon_wound(points).0.on(plane), z1 - z0)
+    }
+
+    /// A profile with no holes, extruded `depth` along its plane's normal, or
+    /// against it if `depth` is negative, its sides leaning in by `lean`
+    /// degrees as they go: each region to itself shrunk, corner to corner.
+    pub fn taper(&self, profile: &Placed, depth: f64, lean: f64) -> Result<Solid, Failed> {
+        let inset = depth.abs() * lean.to_radians().tan();
+        let far = Plane {
+            origin: profile.plane.origin + depth * profile.plane.normal(),
+            ..profile.plane
+        };
+        let mut solids = Vec::new();
+        for region in &profile.profile.regions {
+            let near = Profile {
+                regions: vec![region.clone()],
+            };
+            let end = near.offset(-inset)?;
+            let whole = self.leaned([&near, &end], [profile.plane, far], depth < 0.0);
+            let Err(failed) = whole else {
+                solids.extend(whole);
+                continue;
+            };
+            // A kernel may not manage a region whose corners are all in a
+            // line, as the ends of a C's two arcs are: so in two, either
+            // side of its middle, which have corners there too.
+            let [lo, hi] = near.bounds();
+            let middle = (lo.x + hi.x) / 2.0;
+            let reach = (hi - lo).max_element() + inset + 1.0;
+            for side in [-1.0, 1.0] {
+                let half = Profile::polygon_wound(&[
+                    DVec2::new(middle, lo.y - reach),
+                    DVec2::new(middle + side * reach, lo.y - reach),
+                    DVec2::new(middle + side * reach, hi.y + reach),
+                    DVec2::new(middle, hi.y + reach),
+                ])
+                .0;
+                let ends = [near.intersection(&half)?, end.intersection(&half)?];
+                let part = self.leaned([&ends[0], &ends[1]], [profile.plane, far], depth < 0.0);
+                // Why the whole wouldn't go, if its halves won't either.
+                solids.push(part.map_err(|_| failed.clone())?);
+            }
+        }
+        match &solids[..] {
+            [] => Err(Failed {
+                doing: "taper",
+                why: "nothing to extrude".into(),
+            }),
+            [one] => Ok(one.clone()),
+            _ => self.fuse(&solids),
+        }
+    }
+
+    /// From one region on its plane to another on its own, side to side,
+    /// from the corners of each nearest each other.
+    fn leaned(&self, ends: [&Profile; 2], planes: [Plane; 2], back: bool) -> Result<Solid, Failed> {
+        let ([near], [far]) = (&ends[0].regions[..], &ends[1].regions[..]) else {
+            return Err(Failed {
+                doing: "taper",
+                why: "a region leans in to nothing, or to pieces".into(),
+            });
+        };
+        let far = Profile {
+            regions: vec![Region {
+                outline: far.outline.begun_near(near.outline.start),
+                holes: Vec::new(),
+            }],
+        };
+        let near = Profile {
+            regions: vec![Region {
+                outline: near.outline.clone(),
+                holes: Vec::new(),
+            }],
+        };
+        if back {
+            self.loft(&[far.on(planes[1]), near.on(planes[0])])
+        } else {
+            self.loft(&[near.on(planes[0]), far.on(planes[1])])
+        }
     }
 
     /// One solid of several.

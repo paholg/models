@@ -98,6 +98,32 @@ impl Outline {
         }
     }
 
+    /// The same curve, begun at the corner nearest `near`.
+    pub(crate) fn begun_near(&self, near: DVec2) -> Outline {
+        let end = |segment: &Segment| match *segment {
+            Segment::Line { to }
+            | Segment::Arc { to, .. }
+            | Segment::Quadratic { to, .. }
+            | Segment::Cubic { to, .. } => to,
+        };
+        // Corner i is where segment i starts.
+        let mut corners = vec![self.start];
+        corners.extend(self.segments.iter().map(end));
+        corners.pop();
+        let first = (0..corners.len())
+            .min_by(|&a, &b| {
+                let far = |i: usize| corners[i].distance_squared(near);
+                far(a).total_cmp(&far(b))
+            })
+            .unwrap_or(0);
+        let mut segments = self.segments.clone();
+        segments.rotate_left(first);
+        Outline {
+            start: corners.get(first).copied().unwrap_or(self.start),
+            segments,
+        }
+    }
+
     /// With its arcs as Béziers, which a stretch can take.
     fn without_arcs(&self) -> Outline {
         let mut segments = Vec::new();
@@ -168,6 +194,12 @@ impl Profile {
 
     pub fn moved(&self, by: DVec2) -> Profile {
         self.each(|outline| outline.mapped(|p| p + by))
+    }
+
+    /// Turned about the origin, counter-clockwise.
+    pub fn turned(&self, degrees: f64) -> Profile {
+        let by = DVec2::from_angle(degrees.to_radians());
+        self.each(|outline| outline.mapped(|p| by.rotate(p)))
     }
 
     /// Scaled about the origin, by this much along x and along y, both above

@@ -413,6 +413,53 @@ fn lofts_a_frustum() {
 }
 
 #[test]
+fn lofts_round_things() {
+    let mut kernel = Brepkit::new();
+    let at = |z: f64| Plane {
+        origin: dvec3(0.0, 0.0, z),
+        ..Plane::XY
+    };
+    // A cone's frustum: π h (a² + ab + b²) / 3.
+    let disc = |r: f64, z: f64| on(at(z), vec![region(circle(dvec2(1.0, 2.0), r))]);
+    let solid = kernel.loft(&[disc(3.0, 0.0), disc(2.0, 3.0)]).unwrap();
+    assert_near(volume(&kernel, solid), PI * 19.0, 1e-9);
+    assert_closed(&kernel, solid);
+    // A square with round corners, to one whose sides are 1 further in, its
+    // corners as round: a prismatoid, h (A0 + 4 Am + A1) / 6.
+    let rounded = |half: f64, z: f64| {
+        let (r, s) = (1.0, half - 1.0);
+        let corner = |x: f64, y: f64, to: (f64, f64)| Segment::Arc {
+            to: dvec2(to.0, to.1),
+            center: dvec2(x, y),
+            clockwise: false,
+        };
+        let line = |x: f64, y: f64| Segment::Line { to: dvec2(x, y) };
+        let outline = Outline {
+            start: dvec2(s, -half),
+            segments: vec![
+                corner(s, -s, (half, -s)),
+                line(half, s),
+                corner(s, s, (s, half)),
+                line(-s, half),
+                corner(-s, s, (-half, s)),
+                line(-half, -s),
+                corner(-s, -s, (-s, -half)),
+                line(s, -half),
+            ],
+        };
+        let _ = r;
+        on(at(z), vec![region(outline)])
+    };
+    let area = |half: f64| 4.0 * half * half - (4.0 - PI);
+    let solid = kernel
+        .loft(&[rounded(5.0, 0.0), rounded(4.0, 1.0)])
+        .unwrap();
+    let expect = (area(5.0) + 4.0 * area(4.5) + area(4.0)) / 6.0;
+    assert_near(volume(&kernel, solid), expect, 1e-6);
+    assert_closed(&kernel, solid);
+}
+
+#[test]
 fn lofts_only_like_polygons() {
     let mut kernel = Brepkit::new();
     let up = Plane {

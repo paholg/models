@@ -25,7 +25,9 @@ use brepkit_operations::validate::{Severity, validate_solid};
 use brepkit_topology::builder::{make_face_from_wire, make_polygon_wire};
 use brepkit_topology::explorer::solid_edges;
 use brepkit_topology::{SolidId as Made, Topology};
-use generator::{Edge, EdgeId, Face, Failed, Kernel, Measure, Mesh, Placed, Placement, SolidId};
+use generator::{
+    Edge, EdgeId, EdgeKind, Face, Failed, Kernel, Measure, Mesh, Placed, Placement, SolidId,
+};
 use glam::DVec3;
 
 /// How far a volume's triangles may be from the faces brepkit measures by
@@ -203,8 +205,7 @@ impl Kernel for Brepkit {
 
     fn loft(&mut self, sections: &[Placed]) -> Result<SolidId, Failed> {
         let doing = "loft";
-        let mut faces = Vec::new();
-        let mut sides = None;
+        let mut outlines = Vec::new();
         for section in sections {
             let [region] = &section.profile.regions[..] else {
                 return Err(failed(doing, "a section isn't one outline"));
@@ -212,17 +213,43 @@ impl Kernel for Brepkit {
             if !region.holes.is_empty() {
                 return Err(failed(doing, "a section has a hole"));
             }
-            let corners =
-                sketch::corners(&region.outline, &section.plane).map_err(|e| failed(doing, e))?;
-            if *sides.get_or_insert(corners.len()) != corners.len() {
-                return Err(failed(doing, "its sections differ in how many points"));
+            let arcs = sketch::arcs(&region.outline).map_err(|e| failed(doing, e))?;
+            outlines.push((region, &section.plane, arcs));
+        }
+        let Some((_, _, first)) = outlines.first() else {
+            return Err(failed(doing, "it has no sections"));
+        };
+        if outlines.iter().any(|(_, _, arcs)| arcs != first) {
+            return Err(failed(doing, "its sections differ in their sides"));
+        }
+        let round: usize = outlines
+            .iter()
+            .map(|(_, _, arcs)| arcs.iter().filter(|&&arc| arc).count())
+            .sum();
+        let mut faces = Vec::new();
+        for &(region, plane, _) in &outlines {
+            if round > 0 {
+                // With its arcs: brepkit joins sections alike in their
+                // sides arc to arc.
+                faces.push(
+                    sketch::face(&mut self.topo, region, plane).map_err(|e| failed(doing, e))?,
+                );
+                continue;
             }
+            let corners = sketch::corners(&region.outline, plane).map_err(|e| failed(doing, e))?;
             let wire = make_polygon_wire(&mut self.topo, &corners, sketch::NEAR)
                 .map_err(|e| failed(doing, e))?;
             faces.push(make_face_from_wire(&mut self.topo, wire).map_err(|e| failed(doing, e))?);
         }
         let made =
             brepkit_operations::loft::loft(&mut self.topo, &faces).map_err(|e| failed(doing, e))?;
+        // Where it can't join arcs, brepkit joins their chords instead, and
+        // says nothing: so every arc drawn is to be there still.
+        let kept = edges::of(&self.topo, made).map_err(|e| failed(doing, e))?;
+        let kept = kept.iter().filter(|e| e.kind != EdgeKind::Line).count();
+        if kept < round {
+            return Err(failed(doing, "its arcs came out as their chords"));
+        }
         self.keep_checked(doing, made)
     }
 
