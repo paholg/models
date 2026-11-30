@@ -157,3 +157,36 @@ fn it_generates_a_slicer_project_of_each_object_and_of_the_plates() {
         3
     );
 }
+
+/// The fit tests' volumes and where they lie: build123d's, for the default
+/// box.
+#[test]
+fn the_fit_tests_are_build123ds() {
+    let draw = Draw::new(Brepkit::new());
+    let card_box = CardBox::default();
+    let seam = card_box.seam_test(&draw).unwrap();
+    let magnets = card_box.magnet_test(&draw).unwrap();
+    #[rustfmt::skip]
+    let expect = [
+        (&seam, "seam test", 8435.6465, [0.0, 1.0, 0.0, 130.0, 40.0, 3.4]),
+        (&magnets, "magnet test", 1692.3742, [0.0, 0.0, 0.0, 71.4, 13.1, 3.4]),
+    ];
+    for (pieces, name, volume, bounds) in expect {
+        assert_eq!(pieces.len(), 1);
+        assert_eq!(pieces[0].name, name);
+        let drawn = pieces[0].solid.measure().unwrap();
+        assert!(
+            (drawn.volume - volume).abs() < 1e-3,
+            "{name}: {}",
+            drawn.volume
+        );
+        let [lo, hi] = drawn.bounds;
+        let got = [lo.x, lo.y, lo.z, hi.x, hi.y, hi.z];
+        for (got, want) in got.iter().zip(bounds) {
+            assert!(
+                (got - want).abs() < 1e-4,
+                "{name}: {got:?} isn't {bounds:?}"
+            );
+        }
+    }
+}

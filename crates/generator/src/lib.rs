@@ -33,4 +33,7 @@ pub use settings::{OrcaSettings, SurfacePattern, Tuning, WallGenerator};
 pub use solid::{Draw, Solid};
 
 /// Every project there is, for a front-end to list and pick from.
-pub static PROJECTS: &[&dyn Project] = &[&projects::card_box::Project];
+pub static PROJECTS: &[&dyn Project] = &[
+    &projects::card_box::Project,
+    &projects::card_box_fits::Project,
+];

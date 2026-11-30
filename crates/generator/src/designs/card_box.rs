@@ -29,6 +29,8 @@
 //! wall's seam locates the lid.
 //!
 //! This is python/designs/card_box.py's box, less its art.
+//!
+//! `seam_test` and `magnet_test` are its fits, to try before printing one.
 
 use std::collections::HashMap;
 
@@ -43,7 +45,17 @@ use crate::{
 
 /// On the bed: between a wall's body and lid pieces, and between panels.
 const LID_GAP: f64 = 5.0;
-const BED_GAP: f64 = 5.0;
+pub const BED_GAP: f64 = 5.0;
+
+/// The seam test's fits, each a key clearance and a magnet crush; how far it
+/// spans along the wall; and how far from the seam.
+const SEAM_FITS: [(f64, f64); 3] = [(0.05, 0.05), (0.05, 0.1), (0.05, 0.2)];
+const SEAM_REACH: [f64; 2] = [-9.0, 31.0];
+const SEAM_HEIGHT: f64 = 14.0;
+
+/// The magnet test's crushes, and what it leaves around a pocket.
+const MAGNET_CRUSHES: [f64; 3] = [0.05, 0.1, 0.2];
+const MAGNET_RIM: f64 = 3.0;
 
 type P2 = (f64, f64);
 
@@ -594,6 +606,112 @@ impl CardBox {
         }
         Ok(pieces)
     }
+
+    // Tests
+
+    /// This box with another fit.
+    fn fit(&self, key_clearance: f64, crush: f64) -> CardBox {
+        CardBox {
+            key_clearance,
+            magnets: Magnets {
+                crush,
+                ..self.magnets.clone()
+            },
+            ..self.clone()
+        }
+    }
+
+    /// A coupon of the front wall across the seam, body and lid, at each of
+    /// three fits. Notches count its place. It lies with its seam face to
+    /// the front of the bed, away from the slicer's seams.
+    pub fn seam_test(&self, draw: &Draw) -> Result<Vec<Piece>, Failed> {
+        let (z, t) = (self.seam()[0], self.thickness().y);
+        let (reach, height) = (SEAM_REACH, SEAM_HEIGHT);
+        let stub = self.key_height + 1.0;
+        let width = reach[1] - reach[0];
+        let mut coupons = Vec::new();
+        for (i, (key_clearance, crush)) in SEAM_FITS.into_iter().enumerate() {
+            let fit = self.fit(key_clearance, crush);
+            let mut drawing = Drawing::new(&fit, draw);
+            for lid in [false, true] {
+                let side = if lid { 1.0 } else { -1.0 };
+                let (a, b) = (z - side * stub, z + side * height);
+                let within = drawing.block(
+                    DVec3::new(reach[0], -1.0, a.min(b)),
+                    DVec3::new(reach[1], t + 1.0, a.max(b)),
+                )?;
+                let notches = (0..=i)
+                    .map(|n| {
+                        let at = dvec2(reach[0], z + side * (4.0 + 3.5 * n as f64));
+                        drawing.through(DVec3::ZERO, &Profile::circle(at, 1.0), t + 1.0)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let panel = Panel {
+                    face: Face::Front,
+                    above: lid,
+                };
+                let coupon = drawing.shell(panel)?.common(&within)?.cut_all(&notches)?;
+                // The lid's seam face is its bottom, so it's turned about.
+                let at = if lid {
+                    Placement::moved(DVec3::new(reach[1], 2.0 * stub + height + BED_GAP - z, 0.0))
+                        * Placement::turned(DVec3::Z, 180.0)
+                } else {
+                    Placement::moved(DVec3::new(-reach[0], z + stub, 0.0))
+                };
+                let along = Placement::moved(i as f64 * (width + BED_GAP) * DVec3::X);
+                coupons.push(coupon.placed(&(along * at * Placement::turned(DVec3::X, 90.0)))?);
+            }
+        }
+        let piece = Piece::builder()
+            .solid(draw.fuse(&coupons)?)
+            .name("seam test")
+            .color(&self.color)
+            .build();
+        Ok(vec![piece])
+    }
+
+    /// A strip with a magnet pocket at each of three crushes, notches
+    /// counting each one's place. It lies outside down, its seam face to the
+    /// front of the bed.
+    pub fn magnet_test(&self, draw: &Draw) -> Result<Vec<Piece>, Failed> {
+        let (m, t, rim) = (&self.magnets, self.thickness().y, MAGNET_RIM);
+        let pitch = m.size[0] + 2.0 * m.glue_gap + rim;
+        let depth = m.reach() + m.glue_gap + rim;
+        let count = MAGNET_CRUSHES.len() as f64;
+        let mut tools = Vec::new();
+        for (i, crush) in MAGNET_CRUSHES.into_iter().enumerate() {
+            let fit = self.fit(self.key_clearance, crush);
+            let drawing = Drawing::new(&fit, draw);
+            // The pocket's frame is the strip's: its inside face at y = 0.
+            let origin = i as f64 * pitch * DVec3::X;
+            let frame = Frame {
+                origin,
+                x: DVec3::X,
+                into: DVec3::Y,
+                away: DVec3::Z,
+            };
+            tools.push(drawing.pocket(&frame)?);
+            for k in 0..=i {
+                let at = dvec2((k as f64 - i as f64 / 2.0) * 3.5, depth);
+                tools.push(drawing.through(origin, &Profile::circle(at, 1.0), t + 1.0)?);
+            }
+        }
+        let strip = Drawing::new(self, draw)
+            .block(
+                DVec3::new(-pitch / 2.0 - rim / 2.0, 0.0, 0.0),
+                DVec3::new((count - 0.5) * pitch + rim / 2.0, t, depth),
+            )?
+            .cut_all(&tools)?;
+        // Its inside face up.
+        let at = Placement::moved(DVec3::new(rim + m.size[0] / 2.0 + m.glue_gap, 0.0, t))
+            * Placement::turned(DVec3::X, -90.0);
+        let piece = Piece::builder()
+            .solid(strip.placed(&at)?)
+            .name("magnet test")
+            .color(&self.color)
+            .build();
+        Ok(vec![piece])
+    }
 }
 
 /// Something of a box's as an object to print, with how these print.
@@ -831,6 +949,17 @@ impl<'a> Drawing<'a> {
         };
         self.draw
             .extrude(&polygon(points).on(plane), -(depth + from))
+    }
+
+    /// A profile in (x, z) about `origin`, through a wall there and `reach`
+    /// beyond it either way.
+    fn through(&self, origin: DVec3, profile: &Profile, reach: f64) -> Result<Solid, Failed> {
+        let plane = Plane {
+            origin: origin - reach * DVec3::Y,
+            x: DVec3::X,
+            y: DVec3::Z,
+        };
+        self.draw.extrude(&profile.clone().on(plane), -2.0 * reach)
     }
 
     /// A magnet's pocket in a frame: its room, less its crush ribs and stop

@@ -81,6 +81,25 @@ impl Profile {
         }
     }
 
+    /// Round, as two arcs.
+    pub fn circle(center: DVec2, radius: f64) -> Self {
+        let (start, across) = (center + radius * DVec2::X, center - radius * DVec2::X);
+        let arc = |to| Segment::Arc {
+            to,
+            center,
+            clockwise: false,
+        };
+        Self {
+            regions: vec![Region {
+                outline: Outline {
+                    start,
+                    segments: vec![arc(across), arc(start)],
+                },
+                holes: Vec::new(),
+            }],
+        }
+    }
+
     pub fn on(self, plane: Plane) -> Placed {
         Placed {
             profile: self,
