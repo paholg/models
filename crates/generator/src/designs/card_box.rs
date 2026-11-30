@@ -587,6 +587,22 @@ impl CardBox {
         }
     }
 
+    /// The corners of what of a panel's outside is flat, with the whole of
+    /// the wall behind it, in its art's frame: inside its chamfers, and
+    /// under its magnets' pockets. Art within it has nothing to be trimmed
+    /// by.
+    fn flat_of(&self, panel: Panel) -> [DVec2; 2] {
+        let (size, edge) = (self.size(), self.outer_chamfer);
+        let half = size.x / 2.0 - edge;
+        if panel.face == Face::Top {
+            let deep = size.y / 2.0 - edge;
+            return [dvec2(-half, -deep), dvec2(half, deep)];
+        }
+        let seam = self.seam()[usize::from(panel.face == Face::Back)];
+        let pockets = self.magnets.reach() + self.magnets.glue_gap;
+        [dvec2(-half, edge), dvec2(half, seam - pockets)]
+    }
+
     /// A face's art's frame, as it reads from outside.
     fn art_plane(&self, face: Face) -> Plane {
         let size = self.size();
@@ -1138,6 +1154,7 @@ impl<'a> Drawing<'a> {
     /// the panel.
     fn inlays(&mut self, panel: Panel) -> Result<Vec<Solid>, Failed> {
         let layers = self.of.layers(panel);
+        let flat = self.of.flat_of(panel);
         let mut inlays = Vec::new();
         for (i, art) in layers.iter().enumerate() {
             let mut shape = art.shape.clone();
@@ -1145,7 +1162,15 @@ impl<'a> Drawing<'a> {
                 shape = shape.difference(&over.shape)?;
             }
             let shell = self.shell(panel)?;
-            inlays.push(self.sunk(panel.face, &shape)?.common(&shell)?);
+            let [lo, hi] = shape.bounds();
+            let inlay = if lo.cmpge(flat[0]).all() && hi.cmple(flat[1]).all() {
+                // Nothing to trim: drawn in from the face.
+                let plane = self.of.art_plane(panel.face);
+                self.draw.extrude(&shape.on(plane), -self.of.art_depth)?
+            } else {
+                self.sunk(panel.face, &shape)?.common(&shell)?
+            };
+            inlays.push(inlay);
         }
         Ok(inlays)
     }

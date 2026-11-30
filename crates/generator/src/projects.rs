@@ -8,3 +8,4 @@ pub mod jenga_box;
 pub mod magic_octagon;
 pub mod magic_octagon_rotating;
 pub mod paper_s3_wallplate;
+pub mod set_box;

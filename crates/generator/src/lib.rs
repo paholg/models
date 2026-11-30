@@ -8,6 +8,7 @@
 mod audit;
 mod design;
 pub mod designs;
+mod fill;
 mod generate;
 mod kernel;
 mod layout;
@@ -21,6 +22,7 @@ mod settings;
 mod slicer;
 mod solid;
 mod svg;
+mod text;
 
 pub use audit::{Finding, Kind, Skip, Skips, Spot};
 pub use design::{ArrangeFn, Design, DrawFn, Object, Piece, View};
@@ -33,6 +35,7 @@ pub use project::{Invalid, Project, Typed};
 pub use settings::{OrcaSettings, SurfacePattern, Tuning, WallGenerator};
 pub use solid::{Draw, Solid};
 pub use svg::svg;
+pub use text::{FontStyle, text};
 
 /// Every project there is, for a front-end to list and pick from.
 pub static PROJECTS: &[&dyn Project] = &[
@@ -46,4 +49,5 @@ pub static PROJECTS: &[&dyn Project] = &[
     &projects::magic_octagon::Gold,
     &projects::magic_octagon_rotating::Project,
     &projects::paper_s3_wallplate::Project,
+    &projects::set_box::Project,
 ];
