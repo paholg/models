@@ -42,15 +42,17 @@ use crate::designs::tray::CHAMFER_OUT;
 use crate::designs::tray::{block, carve, well};
 use crate::{
     Design, Draw, Failed, Invalid, Object, OrcaSettings, Piece, Placement, Printer, Skip, Solid,
-    Typed,
+    Typed, WallSequence,
 };
 
 mod bins;
 mod fillers;
+mod open;
 mod stacks;
 
 use bins::{Bin, ICON_D, Icon, Row, Tray, coin, grid, icon_cuts, inlays, into_front, u_icon};
 use fillers::{FRAME_HALF_SIZE, frame_half, honeycomb};
+use open::open_tray;
 use stacks::{STRIPS_SIZE, boat_tray, strips_tray, vp_tray};
 
 // Box
@@ -370,6 +372,59 @@ const SETUP_POST_X: f64 = WALL;
 /// is, for the islands to sit on.
 const RISER_SIZE: [f64; 2] = [SETUP_BLD[0], BACK_Y - SETUP_BLD[1]];
 
+// The islands' tray is a tier tall, standing on the setup buildings and the
+// riser: what the islands don't need of that is floor, and the tray, big
+// and open and lifted out full, is the stiffer for it.
+const ISLAND: f64 = 129.0;
+const ISLAND_N: f64 = 8.0;
+const ISLANDS_H: f64 = TIER_H;
+const ISLANDS_FLOOR: f64 = ISLANDS_H - ISLAND_N * CARD_T;
+/// What's left of the square stack's length for the setup buildings' stack.
+const SETUP_CLEAR_X: f64 = BACK_Y - BUILDING[0] - 2.0 * SETUP_POST_X;
+
+const _: () = {
+    assert!(
+        ISLANDS_FLOOR >= FLOOR_T,
+        "the islands' tray is too low for its stack"
+    );
+    assert!(
+        ISLANDS_SIZE[0] >= ISLAND + STACK_CLEAR + 2.0 * POST_T,
+        "the islands don't fit beside the big tiles"
+    );
+    assert!(
+        SETUP_CLEAR_X >= 1.0,
+        "the setup buildings don't fit the square stack"
+    );
+};
+
+/// One stack, beside the big tiles, over the vikings.
+fn islands_tray(draw: &Draw) -> Result<Solid, Failed> {
+    let well = [ISLAND + STACK_CLEAR; 2];
+    let at = [0, 1].map(|k| (ISLANDS_SIZE[k] - well[k]) / 2.0);
+    open_tray(
+        draw,
+        ISLANDS_SIZE,
+        ISLANDS_H,
+        ISLANDS_FLOOR,
+        at,
+        well,
+        [STACK_CLEAR; 2],
+    )
+}
+
+fn setup_buildings_tray(draw: &Draw) -> Result<Solid, Failed> {
+    let well = [BUILDING[0] + SETUP_CLEAR_X, BUILDING[1] + CARD_CLEAR_Y];
+    open_tray(
+        draw,
+        SETUP_BLD,
+        BASE_H,
+        BASE_H - SETUP_N * CARD_T,
+        [SETUP_POST_X, POST_T],
+        well,
+        [SETUP_CLEAR_X, CARD_CLEAR_Y],
+    )
+}
+
 /// The special tiles' boards' height: their floor, the drop under a tile's
 /// end, and the tile.
 const SPECIAL_H: f64 = 0.8 + 2.2 + TILE_T;
@@ -507,6 +562,17 @@ fn back() -> Placement {
     base() * Placement::moved(FRONT_Y * DVec3::Y)
 }
 
+/// The open trays' floors are thick, and only thin posts go on above them:
+/// where a floor's solid top layers end, they push a ridge out into the
+/// posts. Less so with the outside wall drawn first. No shape avoids it: the
+/// posts stand on a floor's top however thick the floor is, and thick posts
+/// would crowd the stacks.
+fn open_tray_settings() -> OrcaSettings {
+    OrcaSettings::builder()
+        .wall_sequence(WallSequence::OuterInner)
+        .build()
+}
+
 type Pieces = fn(&Draw, &Params) -> Result<Vec<Piece>, Failed>;
 type Body = fn(&Draw) -> Result<Solid, Failed>;
 
@@ -539,6 +605,8 @@ impl Typed for Project {
             ("boats", BOAT_SIZE),
             ("vp", VP_SIZE),
             ("strips", STRIPS_SIZE),
+            ("islands", ISLANDS_SIZE),
+            ("setup buildings", SETUP_BLD),
             ("riser", RISER_SIZE),
             ("spacer", SPACER_SIZE),
             ("frame half", FRAME_HALF_SIZE),
@@ -671,6 +739,29 @@ impl Typed for Project {
                     1,
                     single(strips_tray, "strips", setup, base()),
                 ),
+                Object {
+                    settings: open_tray_settings(),
+                    ..object(
+                        "islands",
+                        "The islands, open".into(),
+                        1,
+                        single(
+                            islands_tray,
+                            "islands",
+                            setup,
+                            back() * beside(0.0, 0.0, BASE_H),
+                        ),
+                    )
+                },
+                Object {
+                    settings: open_tray_settings(),
+                    ..object(
+                        "setup_buildings",
+                        "The setup buildings, open".into(),
+                        1,
+                        single(setup_buildings_tray, "setup buildings", setup, back()),
+                    )
+                },
                 object(
                     "vikings",
                     said("The vikings", &[vikings()]),
@@ -741,6 +832,13 @@ impl Typed for Project {
                     single(frame_half, "frame half", setup, corner()),
                 ),
             ],
+            // Across a slot cut down to the bed Orca travels without
+            // retracting, after infill and inner walls, and leaves a thread
+            // each time. The pinch slots go down that far to reach the
+            // bottom of a stack.
+            settings: OrcaSettings::builder()
+                .reduce_infill_retraction(false)
+                .build(),
             ..Design::default()
         })
     }

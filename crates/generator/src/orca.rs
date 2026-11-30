@@ -30,7 +30,7 @@ use std::rc::Rc;
 use glam::{DAffine3, DVec3};
 use zip::write::SimpleFileOptions;
 
-use crate::{Mesh, OrcaSettings, SurfacePattern, WallGenerator};
+use crate::{Mesh, OrcaSettings, SurfacePattern, WallGenerator, WallSequence};
 
 const CORE: &str = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02";
 const PRODUCTION: &str = "http://schemas.microsoft.com/3dmanufacturing/production/2015/06";
@@ -122,6 +122,18 @@ impl OrcaSettings {
             "wall_generator",
             Level::Object,
             self.wall_generator.map(|w| walls(w).into()),
+        );
+        set(
+            "wall_sequence",
+            Level::Part,
+            self.wall_sequence.map(|order| {
+                match order {
+                    WallSequence::InnerOuter => "inner wall/outer wall",
+                    WallSequence::OuterInner => "outer wall/inner wall",
+                    WallSequence::InnerOuterInner => "inner-outer-inner wall",
+                }
+                .into()
+            }),
         );
         set(
             "solid_infill_direction",
@@ -555,6 +567,7 @@ mod tests {
             .bottom_surface_pattern(SurfacePattern::Monotonic)
             .top_surface_pattern(SurfacePattern::MonotonicLine)
             .wall_generator(WallGenerator::Arachne)
+            .wall_sequence(WallSequence::OuterInner)
             .solid_infill_direction(122.0054)
             .bottom_layer_direction(90.0)
             .top_layer_direction(45.0)
@@ -572,6 +585,7 @@ mod tests {
             bottom_surface_pattern: _,
             top_surface_pattern: _,
             wall_generator: _,
+            wall_sequence: _,
             solid_infill_direction: _,
             bottom_layer_direction: _,
             top_layer_direction: _,
@@ -581,7 +595,7 @@ mod tests {
             elefant_foot_compensation: _,
             pauses: _,
         } = OrcaSettings::default();
-        assert_eq!(all.len(), 12);
+        assert_eq!(all.len(), 13);
         all
     }
 
@@ -594,6 +608,7 @@ mod tests {
             ("bottom_surface_pattern", "monotonic"),
             ("top_surface_pattern", "monotonicline"),
             ("wall_generator", "arachne"),
+            ("wall_sequence", "outer wall/inner wall"),
             ("solid_infill_direction", "122.0054"),
             ("bottom_layer_direction", "90"),
             ("top_layer_direction", "45"),

@@ -15,6 +15,8 @@ pub struct OrcaSettings {
     pub bottom_surface_pattern: Option<SurfacePattern>,
     pub top_surface_pattern: Option<SurfacePattern>,
     pub wall_generator: Option<WallGenerator>,
+    /// Which of a layer's walls are drawn first.
+    pub wall_sequence: Option<WallSequence>,
     /// The angle of the first layer's lines on the bed, in degrees
     /// counter-clockwise from +x.
     pub solid_infill_direction: Option<f64>,
@@ -43,6 +45,13 @@ pub enum SurfacePattern {
     OctagramSpiral,
     ArchimedeanChords,
     HilbertCurve,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WallSequence {
+    InnerOuter,
+    OuterInner,
+    InnerOuterInner,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

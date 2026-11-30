@@ -84,3 +84,10 @@ fn the_stack_trays_are_build123ds_but_for_its_twisted_chamfers() {
     same("vp", 5e-3, &[("vp", "lightsteelblue", 121002.585, [0.0, 0.0, 0.0, 72.5, 74.0, 34.0])]);
     same("strips", 5e-3, &[("strips", "tan", 97513.492, [0.0, 0.0, 0.0, 210.0, 74.0, 14.7])]);
 }
+
+#[test]
+#[rustfmt::skip]
+fn the_open_trays_are_build123ds() {
+    same("islands", 5e-3, &[("islands", "tan", 113235.194, [0.0, 0.0, 0.0, 142.5, 142.5, 23.75])]);
+    same("setup_buildings", 5e-3, &[("setup buildings", "tan", 11516.707, [0.0, 0.0, 0.0, 142.5, 59.5, 14.7])]);
+}
