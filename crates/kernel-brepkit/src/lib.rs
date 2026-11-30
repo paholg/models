@@ -253,6 +253,31 @@ impl Kernel for Brepkit {
         }
     }
 
+    fn revolve(
+        &mut self,
+        profile: &Placed,
+        origin: DVec3,
+        along: DVec3,
+        degrees: f64,
+    ) -> Result<SolidId, Failed> {
+        let doing = "revolve";
+        let [region] = &profile.profile.regions[..] else {
+            return Err(failed(doing, "a profile not all in one"));
+        };
+        let face =
+            sketch::face(&mut self.topo, region, &profile.plane).map_err(|e| failed(doing, e))?;
+        let origin = brepkit_math::vec::Point3::new(origin.x, origin.y, origin.z);
+        let turned = brepkit_operations::revolve::revolve(
+            &mut self.topo,
+            face,
+            origin,
+            sketch::vector(along),
+            degrees.to_radians(),
+        )
+        .map_err(|e| failed(doing, e))?;
+        self.keep_checked(doing, turned)
+    }
+
     fn loft(&mut self, sections: &[Placed]) -> Result<SolidId, Failed> {
         let doing = "loft";
         let mut outlines = Vec::new();

@@ -61,6 +61,23 @@ impl Draw {
         Ok(self.solid(id))
     }
 
+    /// A profile all in one, turned about the axis through `origin` along
+    /// `along` by this many degrees, to a turn: counter-clockwise, seen from
+    /// the axis's tip.
+    pub fn revolve(
+        &self,
+        profile: &Placed,
+        origin: DVec3,
+        along: DVec3,
+        degrees: f64,
+    ) -> Result<Solid, Failed> {
+        let id = self
+            .kernel
+            .borrow_mut()
+            .revolve(profile, origin, along, degrees)?;
+        Ok(self.solid(id))
+    }
+
     /// A profile in x and y, drawn up from `z0`.
     pub fn up(&self, profile: &Profile, z0: f64, height: f64) -> Result<Solid, Failed> {
         let plane = Plane {

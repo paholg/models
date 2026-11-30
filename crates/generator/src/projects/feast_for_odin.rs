@@ -47,9 +47,11 @@ use crate::{
 
 mod bins;
 mod fillers;
+mod stacks;
 
 use bins::{Bin, ICON_D, Icon, Row, Tray, coin, grid, icon_cuts, inlays, into_front, u_icon};
 use fillers::{FRAME_HALF_SIZE, frame_half, honeycomb};
+use stacks::{STRIPS_SIZE, boat_tray, strips_tray, vp_tray};
 
 // Box
 
@@ -83,9 +85,12 @@ const SCOOP_MAX: f64 = 15.0;
 /// Say when a bin's tiles, as solid cardboard, fill more of it than this:
 /// they're thrown in loose.
 const MAX_FILL: f64 = 0.5;
-/// Front to back, the buildings' and the strips' stacks get less room than
-/// the rest.
+/// Room round a cardboard stack in its well.
+const STACK_CLEAR: f64 = 1.5;
+/// Front to back, the buildings' and the strips' stacks get less.
 const CARD_CLEAR_Y: f64 = 1.0;
+/// Open trays' posts: each leg, past the corner.
+const POST_L: f64 = 15.0;
 
 fn t(x: u32, y: u32) -> [f64; 2] {
     [f64::from(x) * UNIT, f64::from(y) * UNIT]
@@ -358,6 +363,9 @@ fn wood() -> Tray {
 /// The setup buildings, 6 of them, in one stack, in an open tray.
 const BUILDING: [f64; 2] = [139.0, 54.5];
 const SETUP_BLD: [f64; 2] = [BACK_Y, BUILDING[1] + CARD_CLEAR_Y + 2.0 * POST_T];
+/// They run along the square stack, which only just fits them: so the tray
+/// is as long as the square, with thinner posts at the ends.
+const SETUP_POST_X: f64 = WALL;
 /// The riser fills the gap behind the setup buildings' tray, as long as it
 /// is, for the islands to sit on.
 const RISER_SIZE: [f64; 2] = [SETUP_BLD[0], BACK_Y - SETUP_BLD[1]];
@@ -528,6 +536,9 @@ impl Typed for Project {
             ("wood", [wood().x, wood().y]),
             ("vikings", VIKINGS_SIZE),
             ("misc", MISC_SIZE),
+            ("boats", BOAT_SIZE),
+            ("vp", VP_SIZE),
+            ("strips", STRIPS_SIZE),
             ("riser", RISER_SIZE),
             ("spacer", SPACER_SIZE),
             ("frame half", FRAME_HALF_SIZE),
@@ -641,6 +652,24 @@ impl Typed for Project {
                     said("Big tiles and animals", &[big()]),
                     1,
                     placed(big_pieces, back() * beside(ISLANDS_SIZE[0], 0.0, DEEP_H)),
+                ),
+                object(
+                    "boats",
+                    "The boat market".into(),
+                    1,
+                    single(boat_tray, "boats", game, base() * beside(DECKS_X, 0.0, 0.0)),
+                ),
+                object(
+                    "vp",
+                    "VP and penalty tokens, and the 2x5 money".into(),
+                    1,
+                    single(vp_tray, "vp", game, base() * beside(DECKS_X, 0.0, BOAT_H)),
+                ),
+                object(
+                    "strips",
+                    "The mountain strips".into(),
+                    1,
+                    single(strips_tray, "strips", setup, base()),
                 ),
                 object(
                     "vikings",

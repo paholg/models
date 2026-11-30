@@ -193,12 +193,12 @@ fn opening(
     across: f64,
     floor: f64,
 ) -> Result<Vec<Solid>, Failed> {
-    let slot = Slot {
+    let slot = Slot::new(
         at,
-        along: dvec2(f64::from(along[0]), f64::from(along[1])),
-        depth: WALL,
-        opening: pinch(across, -10.0, H, PINCH_TOP_R),
-    };
+        dvec2(f64::from(along[0]), f64::from(along[1])),
+        WALL,
+        pinch(across, -10.0, H, PINCH_TOP_R),
+    );
     let half = across / 2.0;
     let (frame, turn) = match along {
         [0, 1] => (at + dvec2(half, 0.0), TOWARD_MINUS_Y),
@@ -251,12 +251,12 @@ fn middle_cuts(draw: &Draw) -> Result<Vec<Solid>, Failed> {
         .offset(r)?
         .offset(r)?
         .offset(-r)?;
-    let dip = Slot {
-        at: dvec2(0.0, (MIDDLE_Y[0] + MIDDLE_Y[1]) / 2.0),
-        along: DVec2::X,
-        depth: RAIL,
-        opening: pinch(LIFT[0], H - LIFT[1], H, LIFT_R),
-    };
+    let dip = Slot::new(
+        dvec2(0.0, (MIDDLE_Y[0] + MIDDLE_Y[1]) / 2.0),
+        DVec2::X,
+        RAIL,
+        pinch(LIFT[0], H - LIFT[1], H, LIFT_R),
+    );
     let mut cuts = vec![draw.up(&plan, -1.0, H + 2.0)?];
     cuts.extend(dip.cuts(draw)?);
     Ok(cuts)

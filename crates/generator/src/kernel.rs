@@ -131,6 +131,17 @@ pub trait Kernel {
     /// ruled ones.
     fn loft(&mut self, sections: &[Placed]) -> Result<SolidId, Failed>;
 
+    /// A profile all in one, turned about the axis through `origin` along
+    /// `along` by this many degrees, to a turn: counter-clockwise, seen from
+    /// the axis's tip. None of it is across the axis.
+    fn revolve(
+        &mut self,
+        profile: &Placed,
+        origin: DVec3,
+        along: DVec3,
+        degrees: f64,
+    ) -> Result<SolidId, Failed>;
+
     /// One solid of several, which must come to one piece. Of one, a copy.
     fn fuse(&mut self, solids: &[SolidId]) -> Result<SolidId, Failed>;
 

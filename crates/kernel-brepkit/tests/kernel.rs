@@ -237,6 +237,33 @@ fn a_round_walls_area_is_across_times_along() {
 }
 
 #[test]
+fn revolves_a_profile_about_an_axis() {
+    let mut kernel = Brepkit::new();
+    // A rectangle up the z axis, from 1 to 2 out of it, 3 high.
+    let upright = Plane {
+        origin: DVec3::ZERO,
+        x: DVec3::X,
+        y: DVec3::Z,
+    };
+    let section = on(upright, vec![region(rectangle((1.5, 1.5), (1.0, 3.0)))]);
+    let tube = kernel
+        .revolve(&section, DVec3::ZERO, DVec3::Z, 360.0)
+        .unwrap();
+    assert_near(volume(&kernel, tube), PI * 3.0 * 3.0, 1e-9);
+    let quarter = kernel
+        .revolve(&section, DVec3::ZERO, DVec3::Z, 90.0)
+        .unwrap();
+    assert_near(volume(&kernel, quarter), PI * 3.0 * 3.0 / 4.0, 1e-9);
+    // Counter-clockwise from the profile, seen from the axis's tip.
+    let bounds = kernel.measure(quarter).unwrap().bounds;
+    assert!(bounds[0].y > -1e-6 && bounds[1].y > 1.9, "{bounds:?}");
+    let back = kernel
+        .revolve(&section, DVec3::ZERO, DVec3::Z, -90.0)
+        .unwrap();
+    assert!(kernel.measure(back).unwrap().bounds[0].y < -1.9);
+}
+
+#[test]
 fn extrudes_a_clockwise_arc_as_a_bite() {
     let mut kernel = Brepkit::new();
     // A square, its right side bitten by a half circle.

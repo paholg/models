@@ -9,7 +9,9 @@
 
 use glam::{DVec2, DVec3, dvec2, dvec3};
 
-use crate::{Draw, Edge, EdgeKind, Failed, Outline, Plane, Profile, Region, Segment, Solid};
+use crate::{
+    Draw, Edge, EdgeKind, Failed, Outline, Placement, Plane, Profile, Region, Segment, Solid,
+};
 
 /// Well and pocket rims.
 pub const RIM_C: f64 = 0.4;
@@ -568,9 +570,37 @@ pub fn carve(body: Solid, cuts: &[Solid]) -> Result<Solid, Failed> {
 /// normal points to, or for a `way` of -1, the other. The outline grown by
 /// c, drawn in closing to the outline itself c in. It starts a little
 /// outside the face, so as to cross it rather than lie on it. Each side
-/// leans in, corner to corner: of an outline whose corners in the part are
-/// round.
+/// leans in, and it goes round each corner that sticks out.
 pub fn flare(draw: &Draw, face: &Profile, c: f64, plane: Plane, way: f64) -> Result<Solid, Failed> {
+    flared(draw, face, c, plane, way, None)
+}
+
+/// How round a flare takes an outline's sharp corners to be: so that it
+/// goes round one, as a cone, where a kernel's loft wants an arc at both
+/// ends of it.
+const FLARE_CORNER: f64 = 1e-3;
+
+/// A flare, of no more than is `within` a shape on its face, which cuts
+/// the outline square across.
+pub fn flare_within(
+    draw: &Draw,
+    face: &Profile,
+    c: f64,
+    plane: Plane,
+    way: f64,
+    within: &Profile,
+) -> Result<Solid, Failed> {
+    flared(draw, face, c, plane, way, Some(within))
+}
+
+fn flared(
+    draw: &Draw,
+    face: &Profile,
+    c: f64,
+    plane: Plane,
+    way: f64,
+    within: Option<&Profile>,
+) -> Result<Solid, Failed> {
     let out = 0.5;
     let at = |shape: &Profile, along: f64| {
         shape.clone().on(Plane {
@@ -578,12 +608,19 @@ pub fn flare(draw: &Draw, face: &Profile, c: f64, plane: Plane, way: f64) -> Res
             ..plane
         })
     };
-    let wide = at(&face.spread(c + out)?, -out);
+    let face = face.offset(-FLARE_CORNER)?.offset(FLARE_CORNER)?;
+    let mut wide = face.spread(c + out)?;
+    let mut narrow = face;
+    if let Some(within) = within {
+        wide = wide.intersection(within)?;
+        narrow = narrow.intersection(within)?;
+    }
+    let (wide, narrow) = (at(&wide, -out), at(&narrow, c));
     // From the lower: a loft goes along its sections' normal.
     if way > 0.0 {
-        draw.loft(&[wide, at(face, c)])
+        draw.loft(&[wide, narrow])
     } else {
-        draw.loft(&[at(face, c), wide])
+        draw.loft(&[narrow, wide])
     }
 }
 
@@ -651,25 +688,84 @@ pub fn pinch(w: f64, bottom: f64, top: f64, r: f64) -> Profile {
     }
 }
 
-/// A pinch slot through a wall: from (x, y), along `along`, a unit vector,
-/// for `depth`.
+/// How far past the top a chamfered slot's round-overs go.
+pub const PAST: f64 = 0.002;
+
+/// A pinch slot's opening whose faces are chamfered: the same, but that
+/// its round-overs' arcs come a hair past `top`, to cross it. Where they
+/// only touch it, the chamfer round them only touches the chamfer of the
+/// wall's own top, all along a line, and brepkit can't cut there.
+pub fn pinch_chamfered(w: f64, bottom: f64, top: f64, r: f64) -> Profile {
+    pinch(w, bottom - PAST, top, r).moved(dvec2(0.0, PAST))
+}
+
+/// A pinch slot through one or more walls along a line: from `at`, along
+/// `along`, a unit vector, for `depth`. The faces it crosses are each
+/// (distance along it, which way the wall is from there: 1 on, -1 back),
+/// chamfered by `CHAMFER_OUT` where they're `outside`, or by `RIM_C`, where
+/// they're `inside` a well whose floor is at the third number, from the top
+/// of its fillet into the wall up.
 pub struct Slot {
     pub at: DVec2,
     pub along: DVec2,
     pub depth: f64,
     pub opening: Profile,
+    pub outside: Vec<(f64, f64)>,
+    pub inside: Vec<(f64, f64, f64)>,
+    /// Without, only its faces' chamfers: something else cuts the opening.
+    pub through: bool,
 }
 
 impl Slot {
-    /// What to cut for it: its opening, through the wall and a little out of
-    /// both its faces.
+    /// With no chamfers: for a body whose edges are `eased`.
+    pub fn new(at: DVec2, along: DVec2, depth: f64, opening: Profile) -> Self {
+        Self {
+            at,
+            along,
+            depth,
+            opening,
+            outside: Vec::new(),
+            inside: Vec::new(),
+            through: true,
+        }
+    }
+
+    fn plane(&self, d: f64, way: f64) -> Plane {
+        let at = self.at + d * self.along;
+        wall_plane(at.x, at.y, way * self.along)
+    }
+
+    /// What to cut for it, in this order: its faces' chamfers, and then
+    /// its opening, through the wall and a little out of both its faces.
+    /// brepkit won't cut a chamfer round an opening that's there.
     pub fn cuts(&self, draw: &Draw) -> Result<Vec<Solid>, Failed> {
-        let from = self.at - 0.5 * self.along;
-        let plane = wall_plane(from.x, from.y, self.along);
-        Ok(vec![draw.extrude(
-            &self.opening.clone().on(plane),
-            self.depth + 1.0,
-        )?])
+        let mut out = Vec::new();
+        for &(d, way) in &self.outside {
+            let plane = self.plane(d, way);
+            out.push(flare(draw, &self.opening, CHAMFER_OUT, plane, 1.0)?);
+        }
+        let [low, high] = self.opening.bounds();
+        for &(d, way, floor) in &self.inside {
+            // From where the floor's fillet into the wall ends: lower, it
+            // would cut into that fillet beside the slot. A notch chamfers
+            // the edge from there down. The opening's sides are upright
+            // there, so the chamfer of what's above is it.
+            let above = rect(low.x - 2.0, floor + FILLET_R, high.x + 2.0, high.y + 2.0);
+            let plane = self.plane(d, way);
+            out.push(flared(
+                draw,
+                &self.opening,
+                RIM_C,
+                plane,
+                1.0,
+                Some(&above),
+            )?);
+        }
+        if self.through {
+            let opening = self.opening.clone().on(self.plane(-0.5, 1.0));
+            out.push(draw.extrude(&opening, self.depth + 1.0)?);
+        }
+        Ok(out)
     }
 }
 
@@ -695,6 +791,60 @@ pub fn notch(
         inset - FILLET_R,
     );
     draw.up(&plan.turned(turn).moved(at), -1.0, 1.0 + floor + FILLET_R)
+}
+
+/// The same notch, and the chamfers of its edges: its bottom edge, and the
+/// floor's new top edge, as far as its fillet into the wall, and on up that
+/// fillet at each end, to the wall, where the chamfer of the slot's own
+/// edge begins (see `Slot`).
+pub fn notch_chamfered(
+    draw: &Draw,
+    length: f64,
+    through: f64,
+    inset: f64,
+    floor: f64,
+    at: DVec2,
+    turn: f64,
+) -> Result<Vec<Solid>, Failed> {
+    let plan = round_corners(
+        &rect(0.0, -through - 1.0, length, inset),
+        &[dvec2(0.0, inset), dvec2(length, inset)],
+        inset - FILLET_R,
+    );
+    let level = |z: f64| Plane {
+        origin: z * DVec3::Z,
+        ..Plane::XY
+    };
+    // The floor's new edge, as far as its fillet into the wall: cut off
+    // there, as the chamfer's own end would go on round the corner, into
+    // that fillet beside the notch.
+    let inner = rect(-inset, FILLET_R, length + inset, 2.0 * inset);
+    // From there the edge goes up the fillet at each end, and the chamfer
+    // with it: its section, running on a little out of the part, turned
+    // about the fillet's axis.
+    let (c, out) = (RIM_C, 0.5);
+    let across = Plane {
+        origin: FILLET_R * DVec3::Y,
+        x: DVec3::X,
+        y: DVec3::Z,
+    };
+    let axis = dvec3(0.0, FILLET_R, floor + FILLET_R);
+    let mut cuts = vec![
+        draw.up(&plan, -1.0, 1.0 + floor + FILLET_R)?,
+        flare(draw, &plan, CHAMFER_OUT, level(0.0), 1.0)?,
+        flared(draw, &plan, RIM_C, level(floor), -1.0, Some(&inner))?,
+    ];
+    for (x, way) in [(0.0, 1.0), (length, -1.0)] {
+        let section = Profile::polygon_wound(&[
+            dvec2(x - way * (c + out), floor + out),
+            dvec2(x + way * out, floor + out),
+            dvec2(x + way * out, floor - c - out),
+        ])
+        .0;
+        cuts.push(draw.revolve(&section.on(across), axis, -DVec3::X, 90.0)?);
+    }
+    let place = Placement::moved(at.extend(0.0)) * Placement::turned(DVec3::Z, turn);
+    cuts.iter().map(|cut| cut.placed(&place)).collect()
 }
 
 /// Turning a notch's frame: the well in -y, in +x, and in -x.

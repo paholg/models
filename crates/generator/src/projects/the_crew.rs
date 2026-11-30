@@ -184,12 +184,12 @@ fn tile_cuts(draw: &Draw) -> Result<Vec<Solid>, Failed> {
     }
     .union(&oval_outline(TILE_CLEAR))?;
     let floor = H - TILE_GRIP_D;
-    let grip = Slot {
-        at: dvec2(SIDE_X[0] - WALL, SIDE_Y),
-        along: DVec2::X,
-        depth: WALL,
-        opening: pinch(TILE_GRIP, floor, H, TILE_GRIP_R),
-    };
+    let grip = Slot::new(
+        dvec2(SIDE_X[0] - WALL, SIDE_Y),
+        DVec2::X,
+        WALL,
+        pinch(TILE_GRIP, floor, H, TILE_GRIP_R),
+    );
     // The pocket starts inside the slot, which takes its rounded end.
     let x0 = TILE_X[1] - 2.0;
     let pocket = dvec2(x0, SIDE_Y - TILE_GRIP / 2.0);

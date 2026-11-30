@@ -64,7 +64,23 @@ fn the_bin_trays_are_build123ds() {
 fn the_fillers_are_build123ds() {
     same("riser", 5e-3, &[("riser", "tan", 20239.006, [0.0, 0.0, 0.0, 142.5, 83.0, 14.7])]);
     same("spacer", 5e-3, &[("spacer", "tan", 11071.886, [0.0, 0.0, 0.0, 22.0, 74.0, 34.0])]);
-    // Its wells' rims are chamfered into their square corners, where
-    // build123d's go round them: a tenth of a cubic millimeter between them.
+    // Its wells' rims' chamfers are true round their square corners, where
+    // build123d's twist: a tenth of a cubic millimeter between them.
     same("frame_half", 0.15, &[("frame half", "tan", 106413.996, [0.0, 0.0, 0.0, 152.25, 216.5, 18.75])]);
+}
+
+/// Not build123d's to the cubic millimeter, whose are 31936.004, 121001.88
+/// and 97519.209. Each cut of each is its to a thousandth, but for the
+/// chamfers of outlines with sharp corners: a notch's floor's edge, and the
+/// penalty tokens' tongue's. build123d tapers an outline by lofting it to
+/// its offset, side to side by how far round each is, and where one has
+/// more sides than the other the loft twists: its notch's chamfer along
+/// 110 mm of floor takes 7.34 mm³, and a chamfer of 0.4 mm, which this is,
+/// takes 8.91. And a slot's round-overs come 2 µm past the top here.
+#[test]
+#[rustfmt::skip]
+fn the_stack_trays_are_build123ds_but_for_its_twisted_chamfers() {
+    same("boats", 5e-3, &[("boats", "lightsteelblue", 31934.390, [0.0, 0.0, 0.0, 94.5, 49.4, 28.2])]);
+    same("vp", 5e-3, &[("vp", "lightsteelblue", 121002.585, [0.0, 0.0, 0.0, 72.5, 74.0, 34.0])]);
+    same("strips", 5e-3, &[("strips", "tan", 97513.492, [0.0, 0.0, 0.0, 210.0, 74.0, 14.7])]);
 }
