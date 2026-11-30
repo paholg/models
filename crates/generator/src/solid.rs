@@ -271,6 +271,12 @@ impl Solid {
         self.kernel.borrow().sides(self.id, points, tolerance)
     }
 
+    /// How far it is from another at their nearest, and where: a point of
+    /// each. Nothing, for two that touch or overlap.
+    pub fn apart(&self, other: &Solid) -> Result<(f64, [DVec3; 2]), Failed> {
+        self.kernel.borrow().apart(self.id, other.id)
+    }
+
     /// The corners of the box round it, without its volume, which may be
     /// slow to take.
     pub fn bounds(&self) -> Result<[DVec3; 2], Failed> {

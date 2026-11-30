@@ -94,8 +94,51 @@ impl Typed for Blocks {
             holder.name = "holder".into();
             Ok(vec![holder, piece(inlay, DVec3::new(7.0, 3.0, 4.0))])
         };
+        // One piece of two blocks, a gap between them: and the same, meant.
+        let two = move |meant: bool| {
+            move |draw: &Draw| {
+                let far = block(draw, size)?.placed(&Placement::moved(30.0 * DVec3::X))?;
+                let mut both = piece(draw.fuse(&[block(draw, size)?, far])?, DVec3::ZERO);
+                both.several = meant;
+                Ok(vec![both])
+            }
+        };
+        // A block on a narrower one, whose rim overhangs, but for where a
+        // peg stands under it; a post half a millimeter off its end; and a
+        // pin in the middle of it. Each printed where it sits.
+        let tee = move |draw: &Draw| {
+            let stem = block(draw, DVec3::new(10.0, 10.0, 5.0))?;
+            let top = block(draw, size)?.placed(&Placement::moved(DVec3::new(-5.0, 0.0, 5.0)))?;
+            let part = |name: &str, solid: Solid, at: DVec3| {
+                let mut part = piece(solid, at);
+                part.name = name.into();
+                part.place = part.at;
+                part
+            };
+            let small = |high: f64| block(draw, DVec3::new(2.0, 2.0, high));
+            Ok(vec![
+                part("tee", stem.fuse(&top)?, DVec3::ZERO),
+                part("peg", small(5.0)?, DVec3::new(10.5, 0.0, 0.0)),
+                part("post", small(2.0)?, DVec3::new(15.5, 0.0, 6.0)),
+                part("pin", small(2.0)?, DVec3::new(4.0, 4.0, 7.0)),
+            ])
+        };
+        let shown = generator::View {
+            name: "together".into(),
+            description: String::new(),
+            uses: vec!["tee".into()],
+            arrange: Box::new(|_, objects| Ok(objects["tee"].clone())),
+        };
         Ok(Design {
+            views: vec![shown],
             objects: vec![
+                object(
+                    "two",
+                    vec![Skip::anywhere("not looked at")],
+                    Box::new(two(false)),
+                ),
+                object("pair", Vec::new(), Box::new(two(true))),
+                object("tee", vec![Skip::anywhere("not looked at")], Box::new(tee)),
                 object("sharp", Vec::new(), Box::new(sharp)),
                 object("eased", Vec::new(), Box::new(eased)),
                 object("topless", vec![Skip::on_top("its rim")], Box::new(sharp)),
@@ -126,6 +169,8 @@ fn audited(name: &str) -> generator::Generated {
         only: Some(vec![name.into()]),
         want: Outputs {
             audit: true,
+            fits: true,
+            printing: true,
             ..Outputs::default()
         },
     };
@@ -188,4 +233,59 @@ fn a_ridge_two_pieces_make_is_found_once() {
 #[test]
 fn no_sharp_edge_is_looked_for_where_all_are_passed_over() {
     assert_eq!(sharp("joints"), (0, 0));
+}
+
+#[test]
+fn a_piece_in_two_is_found_whatever_is_passed_over_unless_its_meant() {
+    let made = audited("two");
+    let found: Vec<_> = made.spots.iter().flat_map(|s| &s.findings).collect();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].kind, Kind::Apart);
+    assert_eq!(found[0].said, "block is 2 solids apart");
+    assert!(
+        made.spots[0]
+            .to_string()
+            .ends_with("block is 2 solids apart")
+    );
+    // Meant, it's two blocks' sharp edges and no more.
+    assert_eq!(sharp("pair"), (24, 0));
+}
+
+#[test]
+fn fits_are_gaps_under_a_millimeter_and_overlaps() {
+    let made = audited("together");
+    let fits: Vec<_> = made
+        .fits
+        .iter()
+        .map(|f| (f.pieces.clone(), f.overlap))
+        .collect();
+    let pair = |a: &str, b: &str| [a.to_string(), b.to_string()];
+    // Not the peg, which only touches it.
+    assert_eq!(
+        fits,
+        [(pair("tee", "post"), false), (pair("tee", "pin"), true)]
+    );
+    assert!((made.fits[0].gap - 0.5).abs() < 1e-9, "{:?}", made.fits[0]);
+    assert_eq!(made.fits[1].gap, 0.0);
+    assert!(made.fits.iter().all(|f| f.view == "together"));
+}
+
+#[test]
+fn printing_is_what_is_on_the_bed_and_what_overhangs() {
+    let made = audited("tee");
+    let of = |name: &str| made.printed.iter().find(|p| p.piece == name).unwrap();
+    // The stem's foot, and the top's rim round it: but for where the peg
+    // stands under it.
+    let tee = of("tee");
+    assert!((tee.bed - 100.0).abs() < 1e-6, "{tee:?}");
+    // To within the bits it's asked about in.
+    assert!(
+        (tee.overhang - (200.0 - 100.0 - 4.0)).abs() < 0.3,
+        "{tee:?}"
+    );
+    assert!((of("peg").bed - 4.0).abs() < 1e-6);
+    // The pin is in the tee, off the bed, and held all over; the post is
+    // in the air.
+    assert_eq!((of("pin").bed, of("pin").overhang), (0.0, 0.0));
+    assert!((of("post").overhang - 4.0).abs() < 1e-6);
 }

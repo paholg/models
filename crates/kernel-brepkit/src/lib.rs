@@ -461,6 +461,18 @@ impl Kernel for Brepkit {
             .collect()
     }
 
+    fn apart(&self, a: SolidId, b: SolidId) -> Result<(f64, [DVec3; 2]), Failed> {
+        let doing = "apart";
+        let (a, b) = (self.kept(doing, a)?.whole, self.kept(doing, b)?.whole);
+        let nearest = brepkit_check::distance::solid_to_solid(&self.topo, a, b)
+            .map_err(|e| failed(doing, e))?;
+        let point = |p: brepkit_math::vec::Point3| DVec3::new(p.x(), p.y(), p.z());
+        Ok((
+            nearest.distance,
+            [point(nearest.point_a), point(nearest.point_b)],
+        ))
+    }
+
     fn bounds(&self, solid: SolidId) -> Result<[DVec3; 2], Failed> {
         let doing = "bounds";
         let solid = self.kept(doing, solid)?.whole;

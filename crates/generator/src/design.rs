@@ -94,4 +94,8 @@ pub struct Piece {
     pub place: Placement,
     #[builder(default)]
     pub settings: OrcaSettings,
+    /// Whether it's meant to be several solids apart, an inlay's letters
+    /// say: one that isn't, and is, is found by an audit.
+    #[builder(default)]
+    pub several: bool,
 }

@@ -678,6 +678,7 @@ impl CardBox {
                     .parent(self.parent(panel))
                     .place(self.flat(panel))
                     .settings(self.art_settings(panel.face, art))
+                    .several(true)
                     .build();
                 pieces.push(piece);
             }
@@ -785,6 +786,7 @@ impl CardBox {
             .solid(draw.fuse(&coupons)?)
             .name("seam test")
             .color(&self.color)
+            .several(true)
             .build();
         Ok(vec![piece])
     }

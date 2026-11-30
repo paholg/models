@@ -17,6 +17,10 @@
 //! that out, which takes a kernel a minute for an inlay of many sides.
 //! Slivers are each piece's own.
 //!
+//! And a piece that's several solids apart, unless it says it's meant to
+//! be: part of it left hanging by a cut under it, say. That's looked for
+//! whatever an object passes over.
+//!
 //! What an object leaves sharp on purpose, it lists as its `skip_audit`:
 //! each a [`Skip`], which says of a finding whether to pass over it.
 
@@ -26,7 +30,7 @@ use glam::DVec3;
 
 use std::f64::consts::TAU;
 
-use crate::{Failed, Piece, Side, Solid};
+use crate::{Failed, Mesh, Piece, Side, Solid};
 
 /// A convex edge is sharp from this many degrees between its faces' normals.
 const SHARP: f64 = 65.0;
@@ -55,6 +59,8 @@ const SAME: f64 = 1e-6;
 pub enum Kind {
     Sharp,
     Sliver,
+    /// A piece in several solids, apart, that isn't meant to be.
+    Apart,
 }
 
 /// One thing found.
@@ -80,22 +86,19 @@ pub struct Spot {
 
 impl fmt::Display for Spot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let sharp: Vec<&str> = self
-            .findings
-            .iter()
-            .filter(|found| found.kind == Kind::Sharp)
-            .map(|found| found.said.as_str())
-            .collect();
-        let slivers = self.findings.len() - sharp.len();
+        let of = |kind: Kind| self.findings.iter().filter(move |found| found.kind == kind);
+        let sharp: Vec<&str> = of(Kind::Sharp).map(|found| found.said.as_str()).collect();
         let mut said = Vec::new();
         if !sharp.is_empty() {
             let shown = sharp[..sharp.len().min(4)].join(", ");
             let more = if sharp.len() > 4 { ", ..." } else { "" };
             said.push(format!("{} sharp: {shown}{more}", sharp.len()));
         }
+        let slivers = of(Kind::Sliver).count();
         if slivers > 0 {
             said.push(format!("{slivers} slivers"));
         }
+        said.extend(of(Kind::Apart).map(|found| found.said.clone()));
         let DVec3 { x, y, z } = self.at;
         write!(f, "({x:.1}, {y:.1}, {z:.1}): {}", said.join("; "))
     }
@@ -155,6 +158,53 @@ impl Skip {
         }
     }
 }
+
+/// A piece that's several solids apart, found at the smallest of them: by
+/// its mesh, whose triangles are of one solid if they share corners.
+fn apart(name: &str, mesh: &Mesh) -> Option<Finding> {
+    let mut of: Vec<usize> = (0..mesh.points.len()).collect();
+    fn root(of: &mut [usize], mut i: usize) -> usize {
+        while of[i] != i {
+            of[i] = of[of[i]];
+            i = of[i];
+        }
+        i
+    }
+    for corners in &mesh.triangles {
+        let [a, b, c] = corners.map(|i| root(&mut of, i as usize));
+        (of[b], of[c]) = (a, a);
+    }
+    let mut lumps: Vec<(usize, Vec<DVec3>)> = Vec::new();
+    for (i, &point) in mesh.points.iter().enumerate() {
+        let lump = root(&mut of, i);
+        match lumps.iter_mut().find(|(of, _)| *of == lump) {
+            Some((_, points)) => points.push(point),
+            None => lumps.push((lump, vec![point])),
+        }
+    }
+    if lumps.len() < 2 {
+        return None;
+    }
+    let size = |points: &[DVec3]| {
+        let low = points.iter().copied().fold(DVec3::MAX, DVec3::min);
+        let high = points.iter().copied().fold(DVec3::MIN, DVec3::max);
+        (low, high, (high - low).length())
+    };
+    let (_, least) = lumps
+        .iter()
+        .min_by(|a, b| size(&a.1).2.total_cmp(&size(&b.1).2))?;
+    let (low, high, _) = size(least);
+    Some(Finding {
+        kind: Kind::Apart,
+        at: (low + high) / 2.0,
+        said: format!("{name} is {} solids apart", lumps.len()),
+        low: low.z,
+        high: high.z,
+    })
+}
+
+/// How near a piece its mesh keeps, to tell its solids apart by.
+const LUMPS_WITHIN: f64 = 0.1;
 
 /// What an audit made of an object.
 pub(crate) struct Audited {
@@ -349,7 +399,7 @@ fn showing(all: Vec<Found>, pieces: &[Sitting]) -> Result<Vec<Finding>, Failed> 
         .zip(hidden)
         .filter(|(found, hidden)| match found.finding.kind {
             Kind::Sharp => !hidden,
-            Kind::Sliver => found.touched.is_empty(),
+            Kind::Sliver | Kind::Apart => found.touched.is_empty(),
         })
         .map(|(found, _)| found.finding)
         .collect())
@@ -357,11 +407,18 @@ fn showing(all: Vec<Found>, pieces: &[Sitting]) -> Result<Vec<Finding>, Failed> 
 
 /// What's wrong with an object, whose pieces these are.
 pub(crate) fn audit(object: &str, pieces: &[Piece], skip: &[Skip]) -> Result<Audited, Failed> {
+    let spot = |found: Finding| Spot {
+        object: object.to_string(),
+        at: found.at,
+        findings: vec![found],
+    };
+    let mut spots: Vec<Spot> = Vec::new();
+    for piece in pieces.iter().filter(|piece| !piece.several) {
+        let sits = piece.solid.placed(&piece.at)?;
+        spots.extend(apart(&piece.name, &sits.mesh(LUMPS_WITHIN)?).map(spot));
+    }
     if skip.iter().any(|skip| skip.everything) {
-        return Ok(Audited {
-            spots: Vec::new(),
-            skipped: 0,
-        });
+        return Ok(Audited { spots, skipped: 0 });
     }
     let sitting: Vec<Sitting> = pieces
         .iter()
@@ -388,15 +445,10 @@ pub(crate) fn audit(object: &str, pieces: &[Piece], skip: &[Skip]) -> Result<Aud
     for (own, piece) in sitting.iter().enumerate() {
         found(own, &piece.solid, &mut passing, &mut all)?;
     }
-    let mut spots: Vec<Spot> = Vec::new();
     for found in showing(all, &sitting)? {
         match spots.iter_mut().find(|s| s.at.distance(found.at) < SPOT) {
             Some(spot) => spot.findings.push(found),
-            None => spots.push(Spot {
-                object: object.to_string(),
-                at: found.at,
-                findings: vec![found],
-            }),
+            None => spots.push(spot(found)),
         }
     }
     Ok(Audited {

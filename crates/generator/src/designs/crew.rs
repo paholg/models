@@ -348,6 +348,7 @@ pub fn pieces(draw: &Draw, insert: Solid) -> Result<Vec<Piece>, Failed> {
                 .solid(inlay(draw, i, false)?)
                 .name(name.to_lowercase())
                 .color(LABEL_COLORS[i])
+                .several(true)
                 .build(),
         );
     }

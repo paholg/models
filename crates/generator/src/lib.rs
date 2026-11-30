@@ -9,6 +9,7 @@ mod audit;
 mod design;
 pub mod designs;
 mod fill;
+mod fits;
 mod generate;
 mod kernel;
 mod layout;
@@ -26,6 +27,7 @@ mod text;
 
 pub use audit::{Finding, Kind, Skip, Skips, Spot};
 pub use design::{ArrangeFn, Design, DrawFn, Object, Piece, View};
+pub use fits::{Fit, Printed};
 pub use generate::{Error, File, Generated, Outputs, Progress, Request, generate};
 pub use kernel::{Edge, EdgeId, EdgeKind, Face, Failed, Kernel, Measure, Mesh, Side, SolidId};
 pub use place::{Placement, Plane};

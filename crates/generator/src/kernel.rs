@@ -163,6 +163,10 @@ pub trait Kernel {
     /// ready the solid to be asked.
     fn sides(&self, solid: SolidId, points: &[DVec3], tolerance: f64) -> Result<Vec<Side>, Failed>;
 
+    /// How far apart two solids are at their nearest, and where: a point of
+    /// each. Nothing, for two that touch or overlap.
+    fn apart(&self, a: SolidId, b: SolidId) -> Result<(f64, [DVec3; 2]), Failed>;
+
     /// The corners of the box round a solid, alone: its volume may be slow
     /// to take.
     fn bounds(&self, solid: SolidId) -> Result<[DVec3; 2], Failed> {

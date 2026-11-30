@@ -4,11 +4,11 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use crate::audit;
 use crate::slicer::{self, Laid};
 use crate::{
     Draw, Failed, Invalid, Kernel, Object, Piece, Printer, Project, Solid, Spot, Tuning, View,
 };
+use crate::{Fit, Printed, audit, fits};
 
 /// What to generate.
 pub struct Request<'a> {
@@ -32,6 +32,11 @@ pub struct Outputs {
     pub orca: bool,
     /// Look each object over for sharp edges and slivers.
     pub audit: bool,
+    /// Measure how each view's pieces fit each other.
+    pub fits: bool,
+    /// Measure how each object's pieces print: what's on the bed, and what
+    /// overhangs.
+    pub printing: bool,
 }
 
 /// What was made. Nothing is written anywhere: that's the front-end's.
@@ -42,6 +47,10 @@ pub struct Generated {
     pub spots: Vec<Spot>,
     /// How many findings the objects' `skip_audit` passed over.
     pub skipped: usize,
+    /// The fits between each view's pieces, if they were asked for.
+    pub fits: Vec<Fit>,
+    /// How each object's pieces print, if that was.
+    pub printed: Vec<Printed>,
     /// What to set by hand, the design's and each drawn object's.
     pub tuning: Vec<Tuning>,
     /// What was made, but not quite as asked: a color with no tool head of
@@ -148,6 +157,10 @@ pub fn generate(
             generated.spots.extend(audited.spots);
             generated.skipped += audited.skipped;
         }
+        if request.want.printing {
+            let printed = fits::printed(name, &pieces).map_err(failed(name))?;
+            generated.printed.extend(printed);
+        }
         generated.tuning.extend(object.tuning.iter().cloned());
         drawn.insert(name.clone(), pieces);
         progress(Progress::Drawn { name: name.clone() });
@@ -167,6 +180,10 @@ pub fn generate(
         if request.want.step {
             let file = step(&draw, name, &pieces).map_err(failed(name))?;
             generated.files.push(file);
+        }
+        if request.want.fits {
+            let fits = fits::fits(name, &pieces).map_err(failed(name))?;
+            generated.fits.extend(fits);
         }
         progress(Progress::Drawn { name: name.clone() });
     }

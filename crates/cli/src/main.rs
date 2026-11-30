@@ -89,6 +89,10 @@ enum Want {
     Orca,
     /// Each object's sharp edges and slivers.
     Audit,
+    /// How each view's pieces fit each other: gaps and overlaps.
+    Fits,
+    /// How each piece prints: what's on the bed, and what overhangs.
+    Printing,
 }
 
 /// The printer here, a Snapmaker U1, unless told otherwise.
@@ -198,6 +202,8 @@ impl Generate {
                 step: self.want.contains(&Want::Step),
                 orca: self.want.contains(&Want::Orca),
                 audit: self.want.contains(&Want::Audit),
+                fits: self.want.contains(&Want::Fits),
+                printing: self.want.contains(&Want::Printing),
             },
         };
         let start = Instant::now();
@@ -237,6 +243,25 @@ impl Generate {
                 n => format!(", {n} findings passed over"),
             };
             println!("{} spots{passed}", generated.spots.len());
+        }
+        for fit in &generated.fits {
+            let [a, b] = &fit.pieces;
+            let DVec3 { x, y, z } = fit.at;
+            let how = if fit.overlap {
+                "overlap".to_string()
+            } else {
+                format!("{:.3} mm apart", fit.gap)
+            };
+            println!(
+                "{}: {a} / {b}: {how}, at ({x:.1}, {y:.1}, {z:.1})",
+                fit.view
+            );
+        }
+        for printed in &generated.printed {
+            println!(
+                "{} / {}: {:.0} mm² on the bed, {:.1} mm² overhanging",
+                printed.object, printed.piece, printed.bed, printed.overhang
+            );
         }
         for warning in &generated.warnings {
             eprintln!("warning: {warning}");
