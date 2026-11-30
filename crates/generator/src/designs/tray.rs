@@ -322,29 +322,109 @@ fn foot_cuts(draw: &Draw, edges: &[Edge], low: f64, c: f64) -> Result<Vec<Solid>
     Ok(cuts)
 }
 
-/// A body cut square, with every sharp edge that sticks out eased, all at
-/// once, so that they meet as one: those round its foot chamfered by `foot`,
-/// as a round there would overhang, and then the rest rounded by `top`. In
-/// that order: the other way, the chamfer has rounded corners to go round.
-/// For a body whose cuts make no chamfers of their own: with both, there are
-/// edges where the two disagree.
+/// Edges in lots, each of those that join end to end, however far round:
+/// rounded a lot at a time, they meet as one. A lot in parts doesn't go, as
+/// one part's rounds end in stubs the next trips on.
+fn joined(edges: &[Edge]) -> Vec<Vec<Edge>> {
+    let touch = |a: &Edge, b: &Edge| {
+        let ends = |e: &Edge| e.ends;
+        ends(a)
+            .iter()
+            .any(|p| ends(b).iter().any(|q| p.distance(*q) < 1e-6))
+    };
+    let mut lots: Vec<Vec<Edge>> = Vec::new();
+    for edge in edges {
+        let (with, apart): (Vec<_>, Vec<_>) = lots
+            .into_iter()
+            .partition(|lot| lot.iter().any(|other| touch(edge, other)));
+        let mut lot: Vec<Edge> = with.into_iter().flatten().collect();
+        lot.push(*edge);
+        lots = apart;
+        lots.push(lot);
+    }
+    lots
+}
+
+/// A body with these edges of it, sharp ones that stick out, rounded by r:
+/// all at once, or, should the kernel not manage that, a lot of joined ones
+/// at a time. Held to how much rounding them should take off: a kernel has
+/// handed back a solid that looked sound and wasn't.
+fn rounded(body: &Solid, edges: &[Edge], r: f64) -> Result<Solid, Failed> {
+    // Each is found again by its middle: a solid's edges are its own.
+    let among = |lot: &[Edge]| {
+        let middles: Vec<DVec3> = lot.iter().map(|e| e.middle).collect();
+        move |edge: &Edge| middles.iter().any(|m| m.distance(edge.middle) < 1e-6)
+    };
+    let done = match body.fillet(r, among(edges)) {
+        Ok(done) => done,
+        Err(_) => {
+            let mut done = body.clone();
+            for lot in joined(edges) {
+                done = done.fillet(r, among(&lot)).map_err(|failed| Failed {
+                    doing: "ease",
+                    why: format!(
+                        "the {} edges joined to the one at {:.1} wouldn't round: {}",
+                        lot.len(),
+                        lot[0].middle,
+                        failed.why
+                    ),
+                })?;
+            }
+            done
+        }
+    };
+    // Between faces that turn by t, a round takes r² (tan(t/2) - t/2) off
+    // its edge's length: a little less where rounds meet at a corner.
+    let taken: f64 = edges
+        .iter()
+        .map(|edge| {
+            let half = edge.turn.to_radians() / 2.0;
+            r * r * (half.tan() - half) * edge.length
+        })
+        .sum();
+    let took = body.measure()?.volume - done.measure()?.volume;
+    if (took - taken).abs() > 0.05 * taken + 0.2 {
+        return Err(Failed {
+            doing: "ease",
+            why: format!("rounding took {took:.3} mm³ off, not about {taken:.3}"),
+        });
+    }
+    Ok(done)
+}
+
+/// A body cut square, with every sharp edge that sticks out eased, so that
+/// they meet as one: those round its foot chamfered by `foot`, as a round
+/// there would overhang, and the rest rounded by `top`. For a body whose
+/// cuts make no chamfers of their own: with both, there are edges where the
+/// two disagree.
 ///
-/// The foot is chamfered by cuts drawn from its own edges. The rounding is
-/// the kernel's, all at once: brepkit fails it on the inserts here, and
-/// manages only some of their edges taken a group at a time.
-pub fn eased(draw: &Draw, body: &Solid, top: f64, foot: f64) -> Result<Solid, Failed> {
+/// But for the edges `own` picks, which whoever asks rounds some other way:
+/// one a kernel can't.
+///
+/// The rounds are made first, and the foot cut after, by wedges drawn from
+/// the square body's own foot: so a round runs down to the bed, and is cut
+/// off with the rest. A kernel's own chamfer may not manage a foot with
+/// holes in it.
+pub fn eased(
+    draw: &Draw,
+    body: &Solid,
+    top: f64,
+    foot: f64,
+    own: impl Fn(&Edge) -> bool,
+) -> Result<Solid, Failed> {
     let low = body.bounds()?[0].z;
     let under = |edge: &Edge| {
         let points = edge.ends.iter().chain([&edge.middle]);
         points.into_iter().all(|p| p.z < low + 1e-4)
     };
-    let feet: Vec<Edge> = body
+    let (feet, rest): (Vec<Edge>, Vec<Edge>) = body
         .edges()?
         .into_iter()
-        .filter(|edge| sharp(edge) && under(edge))
-        .collect();
-    body.cut_all(&foot_cuts(draw, &feet, low, foot)?)?
-        .fillet(top, |edge| sharp(edge) && !under(edge))
+        .filter(sharp)
+        .partition(|edge| under(edge));
+    let wedges = foot_cuts(draw, &feet, low, foot)?;
+    let round: Vec<Edge> = rest.into_iter().filter(|edge| !own(edge)).collect();
+    rounded(body, &round, top)?.cut_all(&wedges)
 }
 
 // Wells

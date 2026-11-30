@@ -31,13 +31,15 @@
 //!
 //! This is python/designs/crew.py's.
 
-use glam::{DVec2, dvec2, dvec3};
+use glam::{DVec2, DVec3, dvec2, dvec3};
 
 use super::tray::{
     CHAMFER_CORNER, FILLET_R, PINCH_TOP_R, ROUND_TOP, Slot, TOWARD_MINUS_X, TOWARD_MINUS_Y,
     TOWARD_PLUS_X, eased, notch, octagon, pinch, rect, well,
 };
-use crate::{Draw, Failed, FontStyle, Piece, Profile, Solid, text};
+use crate::{
+    Draw, Edge, Failed, FontStyle, Outline, Piece, Plane, Profile, Region, Segment, Solid, text,
+};
 
 // Box
 
@@ -325,12 +327,71 @@ pub fn carved(draw: &Draw, side: Vec<Solid>, bump: f64) -> Result<Solid, Failed>
     Ok(body)
 }
 
+/// Whether an edge is the round tokens' floor's, where it ends at the flat
+/// face under it.
+fn token_edge(edge: &Edge) -> bool {
+    let at = |p: &DVec3| (p.x - TOKEN_FACE).abs() < 1e-6 && (p.z - TOKEN_FLOOR).abs() < 1e-6;
+    edge.ends.iter().chain([&edge.middle]).all(at)
+}
+
+/// What to cut to round the round tokens' floor's edge by r: a cove along
+/// it, less the ends of the well's wall, which stand on the floor at its
+/// ends. The kernel can't round it: it ends where those are tangent to the
+/// face under it.
+fn token_cove(draw: &Draw, edge: &Edge, r: f64) -> Result<Solid, Failed> {
+    let (x, z) = (TOKEN_FACE, TOKEN_FLOOR);
+    let [y0, y1] = [edge.ends[0].y, edge.ends[1].y];
+    let (y0, y1) = (y0.min(y1), y0.max(y1));
+    let line = |x: f64, z: f64| Segment::Line { to: dvec2(x, z) };
+    // Across the edge: what's outside a quarter round of it, and on out of
+    // the face.
+    let outline = Outline {
+        start: dvec2(x - 0.5, z),
+        segments: vec![
+            line(x - 0.5, z - r),
+            line(x, z - r),
+            Segment::Arc {
+                to: dvec2(x + r, z),
+                center: dvec2(x + r, z - r),
+                clockwise: true,
+            },
+            line(x - 0.5, z),
+        ],
+    };
+    let section = Profile {
+        regions: vec![Region {
+            outline,
+            holes: Vec::new(),
+        }],
+    };
+    // Its x along the box's, its y up: so drawn back, toward y.
+    let plane = Plane {
+        origin: dvec3(0.0, y0, 0.0),
+        x: DVec3::X,
+        y: DVec3::Z,
+    };
+    let cove = draw.extrude(&section.on(plane), -(y1 - y0))?;
+    let lips = [y0, y1]
+        .map(|y| {
+            let lip = Profile::circle(dvec2(x + TOKEN_LIP_R, y), TOKEN_LIP_R);
+            draw.up(&lip, z - r - 0.5, r + 0.5)
+        })
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
+    cove.cut_all(&lips)
+}
+
 /// The insert, less a game's own cuts. Cut square, then every edge eased at
 /// once; the labels' pockets after, which stay sharp, for the inlays.
 pub fn insert(draw: &Draw, side: Vec<Solid>, bump: f64) -> Result<Solid, Failed> {
-    let body = eased(draw, &carved(draw, side, bump)?, ROUND_TOP, FOOT_C)?;
-    let pockets = [inlay(draw, 0, true)?, inlay(draw, 1, true)?];
-    body.cut_all(&pockets)
+    let square = carved(draw, side, bump)?;
+    let floor: Vec<Edge> = square.edges()?.into_iter().filter(token_edge).collect();
+    let mut cuts = Vec::new();
+    for edge in &floor {
+        cuts.push(token_cove(draw, edge, ROUND_TOP)?);
+    }
+    cuts.extend([inlay(draw, 0, true)?, inlay(draw, 1, true)?]);
+    eased(draw, &square, ROUND_TOP, FOOT_C, token_edge)?.cut_all(&cuts)
 }
 
 /// An insert, and the labels inlaid in it.

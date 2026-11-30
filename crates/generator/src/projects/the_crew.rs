@@ -2,10 +2,6 @@
 //! manuals. They're `designs::crew`'s, which has the lay of them; here is
 //! what each game has beside its main cards. Each one's view is the insert
 //! with what goes in it.
-//!
-//! Neither is listed in `PROJECTS` yet: they're drawn as far as cut square,
-//! which matches build123d's, but brepkit can't round their edges, so
-//! `insert` fails.
 
 use glam::{DVec2, DVec3, dvec2, dvec3};
 use schemars::JsonSchema;
@@ -152,12 +148,28 @@ fn tile_cuts(draw: &Draw) -> Result<Vec<Solid>, Failed> {
     let straight = 1.0;
     let curve =
         half_round_outline(TILE_CLEAR).intersection(&rect(-length, -H, length, -straight))?;
-    // Its top, where it's cut off, on up past the top.
-    let lifted = |p: DVec2| {
-        if (p.y + straight).abs() < 1e-6 {
-            dvec2(p.x, 1.0)
-        } else {
-            p
+    // From where it's cut off, straight up past the top: each side of it
+    // that lies there goes up, across and down again.
+    let cut = |p: DVec2| (p.y + straight).abs() < 1e-6;
+    let up = |p: DVec2| dvec2(p.x, 1.0);
+    let squared = |outline: &Outline| {
+        let mut from = outline.start;
+        let mut segments = Vec::new();
+        for segment in &outline.segments {
+            let Segment::Line { to } = *segment else {
+                segments.push(*segment);
+                continue;
+            };
+            if cut(from) && cut(to) {
+                segments.push(Segment::Line { to: up(from) });
+                segments.push(Segment::Line { to: up(to) });
+            }
+            segments.push(Segment::Line { to });
+            from = to;
+        }
+        Outline {
+            start: outline.start,
+            segments,
         }
     };
     let section = Profile {
@@ -165,18 +177,7 @@ fn tile_cuts(draw: &Draw) -> Result<Vec<Solid>, Failed> {
             .regions
             .iter()
             .map(|region| Region {
-                outline: Outline {
-                    start: lifted(region.outline.start),
-                    segments: region
-                        .outline
-                        .segments
-                        .iter()
-                        .map(|segment| match *segment {
-                            Segment::Line { to } => Segment::Line { to: lifted(to) },
-                            other => other,
-                        })
-                        .collect(),
-                },
+                outline: squared(&region.outline),
                 holes: Vec::new(),
             })
             .collect(),

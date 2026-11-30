@@ -52,4 +52,6 @@ pub static PROJECTS: &[&dyn Project] = &[
     &projects::magic_octagon_rotating::Project,
     &projects::paper_s3_wallplate::Project,
     &projects::set_box::Project,
+    &projects::the_crew::DeepSea,
+    &projects::the_crew::Journey,
 ];
