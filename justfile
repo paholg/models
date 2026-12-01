@@ -52,17 +52,22 @@ view project object:
 audit project *objects:
     cargo run --quiet --release --package cli -- generate "{{project}}" {{objects}} --want audit
 
-# Of a project's Python file. Write line drawings of an object or view to tmp/shots/<stem>-<object>-*.png: from all round,
-# or close up at each X,Y,Z given, or, with `audit`, at each spot its audit finds.
-shots file object *where:
-    uv --project python run "{{file}}" --shots "{{object}}" {{where}}
-
-# Of the Python projects. Open FreeCAD on what the working tree's changes since a commit (HEAD
-# by default) do to each piece of each project they reach, or of the projects named: green for what they add, red for
-# what they remove, clear gray for what stays (see python/diff.py).
+# Write pictures of an object or view of a project to tmp/shots/<project>/<object>-*.png: from
+# all round, or close up at each X,Y,Z given, or, with `audit`, at each spot its audit finds.
 [positional-arguments]
-diff *args:
-    @uv --project python run python/diff.py "$@"
+shots project object *where:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    looks=()
+    for where in "${@:3}"; do looks+=(--look="$where"); done
+    cargo run --quiet --release --package cli -- generate "$1" "$2" --want shots --out tmp/shots "${looks[@]}"
+
+# Open FreeCAD on what the working tree's changes since a commit (HEAD by default) do to each
+# piece of each project, or of the projects named: green for what they add, red for what they
+# remove, gray for what stays (see crates/generator/src/diff.rs).
+diff against="HEAD" *projects:
+    cargo run --quiet --release --package cli -- diff --against "{{against}}" {{projects}}
+    [ ! -e tmp/diff/diff.step ] || setsid freecad tmp/diff/diff.step nix/fit.FCMacro >/dev/null 2>&1 &
 
 # Slice one of those projects with Orca's CLI, to tmp/slice/<project>.gcode, for checking what a
 # print comes out as. Takes --machine, --process and --filament preset names (see python/slice.py).

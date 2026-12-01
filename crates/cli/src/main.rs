@@ -680,7 +680,6 @@ impl Diff {
         }
         eprintln!("Comparing...");
         let diffs = diff(&compared, &|| Draw::new(Brepkit::new()))?;
-        failed.extend(diffs.failed);
         if let Some(bytes) = &diffs.step {
             std::fs::write(&step, bytes).with_context(|| format!("writing {}", step.display()))?;
         }
@@ -692,6 +691,7 @@ impl Diff {
             print_json(&json!({
                 "step": written,
                 "changed": changed.collect::<Value>(),
+                "whole": diffs.whole,
                 "failed": failed,
             }))?;
         } else {
@@ -707,15 +707,14 @@ impl Diff {
                 Some(step) => println!("{}", step.display()),
                 None => println!("No piece differs from {}.", self.against),
             }
+            for whole in &diffs.whole {
+                eprintln!("shown whole: {whole}");
+            }
             for failed in &failed {
                 eprintln!("failed: {failed}");
             }
         }
-        ensure!(
-            failed.is_empty(),
-            "{} failed to draw or compare",
-            failed.len()
-        );
+        ensure!(failed.is_empty(), "{} failed to draw", failed.len());
         Ok(())
     }
 }

@@ -48,8 +48,9 @@ pub struct Diffs {
     /// None if nothing differs.
     pub step: Option<Vec<u8>>,
     pub changed: Vec<Change>,
-    /// What couldn't be compared, and why.
-    pub failed: Vec<String>,
+    /// The pieces the kernel couldn't cut from each other, and why: each
+    /// is there old and new, whole, side by side.
+    pub whole: Vec<String>,
 }
 
 /// One solid of a piece's diff, dumped: what it is, and its color.
@@ -197,7 +198,7 @@ pub fn diff(objects: &[Compared], fresh: &(dyn Fn() -> Draw + Sync)) -> Result<D
         let piece = &old.or(new).expect("a pair is of one at least").name;
         if let Some(why) = why {
             diffs
-                .failed
+                .whole
                 .push(format!("{} / {piece}: {why}", object.label));
         }
         // What stays is only there to see the change by.

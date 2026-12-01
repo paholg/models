@@ -298,7 +298,8 @@ draw() {
     printf '  \033[1mG\033[0m    generate only some objects and views (tab picks more)\n'
     printf '  \033[1mo\033[0m    open a generated project in OrcaSlicer\n'
     printf '  \033[1mv\033[0m    view a generated object in FreeCAD\n'
-    below=7
+    printf '  \033[1md\033[0m    view what the changes since HEAD do, in FreeCAD\n'
+    below=8
   else
     draw_generate
     printf '  \033[1mv\033[0m    view the G-code\n'
@@ -526,6 +527,27 @@ while true; do
       fi
       if [[ $state == stale ]]; then
         status+=" It's stale; press g to bring it up to date."
+      fi
+      ;;
+    cad:d)
+      # Leave the log on screen, to read.
+      keep=1
+      printf '\n'
+      if ! build; then
+        status="Build failed."
+        continue
+      fi
+      # It writes no diff if no piece differs.
+      diffed=tmp/diff/diff.step
+      if ! "$MODELS" diff "$file"; then
+        status="Diff failed."
+      elif [[ ! -e $diffed ]]; then
+        status="No piece of $file differs from HEAD."
+      elif running diff freecad "$diffed" nix/fit.FCMacro; then
+        status="Diff updated in the open FreeCAD."
+      else
+        launch diff freecad "$diffed" nix/fit.FCMacro
+        status="Opened $diffed in FreeCAD."
       fi
       ;;
     *:c)

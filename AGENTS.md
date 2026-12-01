@@ -55,16 +55,22 @@ takes the objects it uses. `just models list` has the projects' names, and
 `--output json`, and `--help`.
 
 `just audit PROJECT [OBJECT]` lists an object's spots: edges left sharp, and
-slivers where cuts meet. Run it with generating, on what you changed. **Look
-at a spot before calling it fixed, or deliberate:** `just view PROJECT OBJECT`
-opens its STEP file in FreeCAD. What an object leaves sharp on purpose, it
-lists as its `skip_audit`: see `crates/generator/src/audit.rs`.
+slivers where cuts meet; it fails if there are any. Run it with generating,
+on what you changed. And `just shots PROJECT OBJECT audit` draws each close
+up, to `tmp/shots/PROJECT/`, as `just shots PROJECT OBJECT [X,Y,Z]` does the
+whole object or view, or any spot. **Look at a spot's pictures before calling
+it fixed, or deliberate.** What an object leaves sharp on purpose, it lists as
+its `skip_audit`: see `crates/generator/src/audit.rs`.
 `just models generate PROJECT --want fits,printing` lists how a view's pieces
 fit each other, gaps and overlaps, and how each piece prints: what's on the
 bed, and what overhangs.
 
-`just shots` and `just diff` still take a project's Python file, where it has
-one, and draw that.
+`just view PROJECT OBJECT` opens an object or view in FreeCAD, its pieces
+named, colored and grouped, and `just diff [COMMIT] [PROJECT...]` shows there
+what the changes since a commit (HEAD by default) do to each piece. It builds
+that commit's command line to draw what was, so the commit must be one that
+has `diff`. Pieces brepkit can't cut from each other are shown whole, old
+beside new.
 
 ## Drawing
 
