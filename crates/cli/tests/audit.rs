@@ -180,6 +180,7 @@ fn audited(name: &str) -> generator::Generated {
             printing: true,
             ..Outputs::default()
         },
+        looks: Vec::new(),
     };
     generate(&request, Brepkit::new, &|_| {}).unwrap()
 }

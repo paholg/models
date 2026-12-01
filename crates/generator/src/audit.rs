@@ -216,6 +216,7 @@ fn apart(name: &str, mesh: &Mesh) -> Option<Finding> {
 const LUMPS_WITHIN: f64 = 0.1;
 
 /// What an audit made of an object.
+#[derive(Default)]
 pub(crate) struct Audited {
     pub spots: Vec<Spot>,
     /// How many findings its skips passed over.

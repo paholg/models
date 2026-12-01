@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::slicer::{self, Laid};
 use crate::{Draw, Failed, Invalid, Kernel, Piece, Printer, Project, Solid, Spot, Tuning, View};
-use crate::{Fit, Printed, audit, fits};
+use crate::{Fit, Label, Look, Printed, audit, fits, pieces, shots, step};
 
 /// What to generate.
 pub struct Request<'a> {
@@ -20,6 +20,8 @@ pub struct Request<'a> {
     /// objects it uses with it.
     pub only: Option<Vec<String>>,
     pub want: Outputs,
+    /// Where the pictures are of, close up: of the whole, if nowhere.
+    pub looks: Vec<Look>,
 }
 
 /// Which files to make of what's drawn.
@@ -37,6 +39,12 @@ pub struct Outputs {
     /// Measure how each object's pieces print: what's on the bed, and what
     /// overhangs.
     pub printing: bool,
+    /// Pictures of each object and view that's named, or of all if none
+    /// is: from all round, or close up wherever the request looks.
+    pub shots: bool,
+    /// Each object's pieces as they sit, kept to compare with another
+    /// drawing of them: see [`crate::diff`].
+    pub pieces: bool,
 }
 
 /// What was made. Nothing is written anywhere: that's the front-end's.
@@ -88,9 +96,17 @@ fn step(draw: &Draw, name: &str, pieces: &[Piece]) -> Result<File, Failed> {
         .iter()
         .map(|piece| piece.solid.placed(&piece.at))
         .collect::<Result<_, _>>()?;
+    let labels: Vec<Label> = pieces
+        .iter()
+        .map(|piece| Label {
+            name: piece.name.clone(),
+            color: piece.color.clone(),
+            parent: piece.parent.clone(),
+        })
+        .collect();
     Ok(File {
         name: format!("{name}.step"),
-        bytes: draw.step(&sitting)?,
+        bytes: step::labeled(&draw.step(&sitting)?, &labels, name)?,
     })
 }
 
@@ -98,7 +114,7 @@ fn step(draw: &Draw, name: &str, pieces: &[Piece]) -> Result<File, Failed> {
 struct Made {
     name: String,
     pieces: Vec<Piece>,
-    step: Option<File>,
+    files: Vec<File>,
     laid: Option<Laid>,
     spots: Vec<Spot>,
     skipped: usize,
@@ -108,7 +124,7 @@ struct Made {
 
 /// What came of arranging one view.
 struct Shown {
-    step: Option<File>,
+    files: Vec<File>,
     fits: Vec<Fit>,
 }
 
@@ -174,19 +190,37 @@ pub fn generate<K: Kernel + Send + 'static>(
         progress(Progress::Drawing { name: name.clone() });
         let draw = Draw::new(kernels());
         let pieces = (object.draw)(&draw).map_err(&failed)?;
-        let step = match want.step {
-            true => Some(step(&draw, name, &pieces).map_err(&failed)?),
-            false => None,
-        };
+        let mut files = Vec::new();
+        if want.step {
+            files.push(step(&draw, name, &pieces).map_err(&failed)?);
+        }
+        if want.pieces {
+            files.push(File {
+                name: format!("{name}.pieces"),
+                bytes: pieces::keep(&pieces).map_err(&failed)?,
+            });
+        }
         let laid = match want.orca {
             true => Some(Laid::new(&draw, design, object, &pieces).map_err(&failed)?),
             false => None,
         };
+        let pictured = want.shots && named(name);
+        let audited = match want.audit || (pictured && request.looks.contains(&Look::Audit)) {
+            true => audit::audit(name, &pieces, &object.skip_audit).map_err(&failed)?,
+            false => audit::Audited::default(),
+        };
+        if pictured {
+            let spots = (!request.looks.is_empty()).then(|| {
+                let looks = request.looks.iter().flat_map(|look| match look {
+                    Look::At(at) => vec![*at],
+                    Look::Audit => audited.spots.iter().map(|spot| spot.at).collect(),
+                });
+                looks.collect::<Vec<_>>()
+            });
+            files.extend(shots::shots(name, &pieces, spots.as_deref()).map_err(&failed)?);
+        }
         let (spots, skipped) = match want.audit {
-            true => {
-                let audited = audit::audit(name, &pieces, &object.skip_audit).map_err(&failed)?;
-                (audited.spots, audited.skipped)
-            }
+            true => (audited.spots, audited.skipped),
             false => (Vec::new(), 0),
         };
         let printed = match want.printing {
@@ -197,7 +231,7 @@ pub fn generate<K: Kernel + Send + 'static>(
         Ok::<_, Error>(Made {
             name: name.clone(),
             pieces,
-            step,
+            files,
             laid,
             spots,
             skipped,
@@ -218,7 +252,7 @@ pub fn generate<K: Kernel + Send + 'static>(
     let mut drawn: BTreeMap<String, Vec<Piece>> = BTreeMap::new();
     let mut laid = Vec::new();
     for made in made {
-        generated.files.extend(made.step);
+        generated.files.extend(made.files);
         laid.extend(made.laid);
         generated.spots.extend(made.spots);
         generated.skipped += made.skipped;
@@ -259,23 +293,32 @@ pub fn generate<K: Kernel + Send + 'static>(
             );
         }
         let pieces = (view.arrange)(&draw, &own).map_err(&failed)?;
-        let step = match want.step {
-            true => Some(step(&draw, name, &pieces).map_err(&failed)?),
-            false => None,
-        };
+        let mut files = Vec::new();
+        if want.step {
+            files.push(step(&draw, name, &pieces).map_err(&failed)?);
+        }
+        if want.shots && named(name) {
+            let at = |look: &Look| match look {
+                Look::At(at) => Some(*at),
+                Look::Audit => None,
+            };
+            let spots = (!request.looks.is_empty())
+                .then(|| request.looks.iter().filter_map(at).collect::<Vec<_>>());
+            files.extend(shots::shots(name, &pieces, spots.as_deref()).map_err(&failed)?);
+        }
         let fits = match want.fits {
             true => fits::fits(name, &pieces, &|| Draw::new(kernels())).map_err(&failed)?,
             false => Vec::new(),
         };
         progress(Progress::Drawn { name: name.clone() });
-        Ok::<_, Error>(Shown { step, fits })
+        Ok::<_, Error>(Shown { files, fits })
     };
     let shown: Vec<Shown> = views
         .par_iter()
         .map_init(designed, view)
         .collect::<Result<_, _>>()?;
     for shown in shown {
-        generated.files.extend(shown.step);
+        generated.files.extend(shown.files);
         generated.fits.extend(shown.fits);
     }
     Ok(generated)

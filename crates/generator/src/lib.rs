@@ -8,36 +8,44 @@
 mod audit;
 mod design;
 pub mod designs;
+mod diff;
 mod fill;
 mod fits;
 mod generate;
 mod kernel;
 mod layout;
 mod orca;
+mod pieces;
 mod place;
 mod printer;
 mod profile;
 mod project;
 pub mod projects;
 mod settings;
+mod shots;
 mod slicer;
 mod solid;
+mod step;
 mod svg;
 mod text;
 
 pub use audit::{Finding, Kind, Skip, Skips, Spot};
 pub use design::{ArrangeFn, Design, DrawFn, Object, Piece, View};
+pub use diff::{Change, Compared, Diffs, diff};
 pub use fits::{Fit, Printed};
 pub use generate::{Error, File, Generated, Outputs, Progress, Request, generate};
 pub use kernel::{
     Edge, EdgeId, EdgeKind, Face, Failed, Kernel, Measure, Mesh, NOTHING, Side, SolidId,
 };
+pub use pieces::{Kept, kept};
 pub use place::{Placement, Plane};
 pub use printer::Printer;
 pub use profile::{Outline, Placed, Profile, Region, Segment};
 pub use project::{Invalid, Project, Typed};
 pub use settings::{OrcaSettings, SurfacePattern, Tuning, WallGenerator, WallSequence};
+pub use shots::Look;
 pub use solid::{Draw, Solid};
+pub use step::{Label, labeled};
 pub use svg::{svg, svg_path};
 pub use text::{FontStyle, text, text_on_line};
 

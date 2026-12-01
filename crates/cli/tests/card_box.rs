@@ -27,6 +27,7 @@ fn request(params: Value, only: Option<&[&str]>) -> Request<'static> {
             step: true,
             ..Outputs::default()
         },
+        looks: Vec::new(),
     }
 }
 

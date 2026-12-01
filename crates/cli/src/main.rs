@@ -9,17 +9,18 @@
 //! For completions, in bash: `source <(COMPLETE=bash models)`. They're asked
 //! of this program as they're wanted, so they know the projects.
 
-use std::path::PathBuf;
-use std::process::ExitCode;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{ExitCode, Stdio};
 use std::time::Instant;
 
-use anyhow::Context;
+use anyhow::{Context, bail, ensure};
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum, ValueHint};
 use clap_complete::engine::{ArgValueCandidates, CompletionCandidate};
 use clap_complete::env::CompleteEnv;
 use generator::{
-    Error, Generated, Kind, Outputs, PROJECTS, Printer, Progress, Project, Request, Tuning,
-    generate,
+    Compared, Draw, Error, Generated, Kept, Kind, Look, Outputs, PROJECTS, Printer, Progress,
+    Project, Request, Tuning, diff, generate, kept,
 };
 use glam::DVec3;
 use kernel_brepkit::Brepkit;
@@ -60,6 +61,11 @@ enum Command {
     Design(Designed),
     /// Draw a project, and write what's wanted of it.
     Generate(Generate),
+    /// Write what the working tree's changes since a commit do to each
+    /// piece, to tmp/diff/diff.step: green for what they add, red for what
+    /// they remove, gray for what stays. Builds that commit's command
+    /// line, in tmp/diff/old, to draw what was.
+    Diff(Diff),
 }
 
 /// A project, and what to make it of.
@@ -104,9 +110,29 @@ struct Generate {
     #[arg(short, long, value_enum, value_delimiter = ',', default_value = "step")]
     want: Vec<Want>,
 
+    /// Where the pictures are of, close up: `X,Y,Z`, or `audit` for each
+    /// spot an object's audit finds. Of the whole, from all round, if
+    /// nowhere.
+    #[arg(short, long, value_name = "X,Y,Z|audit", value_parser = look)]
+    look: Vec<Look>,
+
     /// Where to write it, in a folder of the project's name.
     #[arg(short, long, default_value = "gen", value_hint = ValueHint::DirPath)]
     out: PathBuf,
+}
+
+#[derive(Args)]
+struct Diff {
+    /// The projects to compare: all of them, if none.
+    #[arg(value_parser = project, add = ArgValueCandidates::new(projects))]
+    projects: Vec<&'static dyn Project>,
+
+    /// The commit to compare with.
+    #[arg(short, long, default_value = "HEAD", value_name = "COMMIT")]
+    against: String,
+
+    #[command(flatten)]
+    printer: PrinterArgs,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -121,6 +147,11 @@ enum Want {
     Fits,
     /// How each piece prints: what's on the bed, and what overhangs.
     Printing,
+    /// Pictures of each object and view named, or of all: see `--look`.
+    Shots,
+    /// Each object's pieces as they sit, for `diff` to read.
+    #[value(hide = true)]
+    Pieces,
 }
 
 /// The printer here, a Snapmaker U1, unless told otherwise.
@@ -165,6 +196,20 @@ fn projects() -> Vec<CompletionCandidate> {
         .iter()
         .map(|p| CompletionCandidate::new(p.name()).help(Some(p.description().into())))
         .collect()
+}
+
+fn look(text: &str) -> Result<Look, String> {
+    if text == "audit" {
+        return Ok(Look::Audit);
+    }
+    let at: Vec<f64> = text
+        .split(',')
+        .map(|v| v.trim().parse().map_err(|_| "expected X,Y,Z or audit"))
+        .collect::<Result<_, _>>()?;
+    match at[..] {
+        [x, y, z] => Ok(Look::At(DVec3::new(x, y, z))),
+        _ => Err("expected X,Y,Z or audit".into()),
+    }
 }
 
 fn json(text: &str) -> Result<Value, String> {
@@ -230,6 +275,17 @@ fn print_json(value: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
+impl PrinterArgs {
+    fn printer(&self) -> Printer {
+        Printer {
+            toolheads: self.toolheads,
+            bed: DVec3::from_slice(&self.bed),
+            nozzle: self.nozzle,
+            variants: self.variants,
+        }
+    }
+}
+
 impl Designed {
     fn params(&self) -> anyhow::Result<Value> {
         let mut params = match (&self.params, &self.params_file) {
@@ -248,12 +304,7 @@ impl Designed {
     }
 
     fn printer(&self) -> Printer {
-        Printer {
-            toolheads: self.printer.toolheads,
-            bed: DVec3::from_slice(&self.printer.bed),
-            nozzle: self.printer.nozzle,
-            variants: self.printer.variants,
-        }
+        self.printer.printer()
     }
 
     fn run(&self, output: Output) -> anyhow::Result<()> {
@@ -312,7 +363,10 @@ impl Generate {
                 audit: self.want.contains(&Want::Audit),
                 fits: self.want.contains(&Want::Fits),
                 printing: self.want.contains(&Want::Printing),
+                shots: self.want.contains(&Want::Shots),
+                pieces: self.want.contains(&Want::Pieces),
             },
+            looks: self.look.clone(),
         };
         let start = Instant::now();
         let progress = |progress| {
@@ -327,6 +381,9 @@ impl Generate {
         };
         let folder = self.out.join(project.name());
         std::fs::create_dir_all(&folder).with_context(|| format!("making {}", folder.display()))?;
+        if self.want.contains(&Want::Shots) {
+            self.clear_shots(&folder)?;
+        }
         let mut written = Vec::new();
         for file in &generated.files {
             let path = folder.join(&file.name);
@@ -334,8 +391,18 @@ impl Generate {
                 .with_context(|| format!("writing {}", path.display()))?;
             written.push(path);
         }
+        // An audit that finds anything fails, once all is written and said.
+        let spotted = || {
+            ensure!(
+                generated.spots.is_empty(),
+                "the audit found {} spots",
+                generated.spots.len()
+            );
+            Ok(())
+        };
         if output == Output::Json {
-            return print_json(&self.json(&written, &generated));
+            print_json(&self.json(&written, &generated))?;
+            return spotted();
         }
         for path in &written {
             println!("{}", path.display());
@@ -373,6 +440,24 @@ impl Generate {
             eprintln!("warning: {warning}");
         }
         print_tuning(&generated.tuning);
+        spotted()
+    }
+
+    /// Removes the last pictures of what's pictured now: there may be
+    /// fewer this time.
+    fn clear_shots(&self, folder: &Path) -> anyhow::Result<()> {
+        for entry in std::fs::read_dir(folder)? {
+            let path = entry?.path();
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("");
+            let of = |named: &String| name.starts_with(&format!("{named}-"));
+            if name.ends_with(".png") && (self.names.is_empty() || self.names.iter().any(of)) {
+                std::fs::remove_file(&path)
+                    .with_context(|| format!("removing {}", path.display()))?;
+            }
+        }
         Ok(())
     }
 
@@ -437,6 +522,204 @@ impl Generate {
     }
 }
 
+/// Runs a program, and fails if it does.
+fn run(command: &mut std::process::Command) -> anyhow::Result<()> {
+    let status = command
+        .status()
+        .with_context(|| format!("running {command:?}"))?;
+    ensure!(status.success(), "{command:?} failed");
+    Ok(())
+}
+
+impl Diff {
+    /// The repo's files as of the commit, in `old`, and its command line,
+    /// built: which is returned.
+    fn built(&self, root: &Path, old: &Path) -> anyhow::Result<PathBuf> {
+        if old.exists() {
+            std::fs::remove_dir_all(old)?;
+        }
+        std::fs::create_dir_all(old)?;
+        // By way of an archive, each file as old as its commit: so that
+        // cargo builds again only for another commit.
+        let mut archive = std::process::Command::new("git")
+            .args(["archive", "--format=tar", &self.against])
+            .current_dir(root)
+            .stdout(Stdio::piped())
+            .spawn()
+            .context("running git")?;
+        let files = archive.stdout.take().expect("it's piped");
+        run(std::process::Command::new("tar")
+            .arg("-x")
+            .arg("-C")
+            .arg(old)
+            .stdin(files))?;
+        ensure!(
+            archive.wait()?.success(),
+            "git has no commit {}",
+            self.against
+        );
+        let target = root.join("target/diff");
+        eprintln!("Building the command line as of {}...", self.against);
+        run(std::process::Command::new("cargo")
+            .args(["build", "--release", "--package", "cli", "--manifest-path"])
+            .arg(old.join("Cargo.toml"))
+            .arg("--target-dir")
+            .arg(&target))?;
+        Ok(target.join("release/models"))
+    }
+
+    /// A project's objects' pieces as the commit's command line draws
+    /// them, by object: none, of a project it hasn't got.
+    fn old(
+        &self,
+        models: &Path,
+        project: &str,
+        out: &Path,
+    ) -> anyhow::Result<BTreeMap<String, Vec<Kept>>> {
+        let done = std::process::Command::new(models)
+            .args(["generate", project, "--want", "pieces", "--out"])
+            .arg(out)
+            .output()
+            .with_context(|| format!("running {}", models.display()))?;
+        let said = String::from_utf8_lossy(&done.stderr);
+        if !done.status.success() {
+            if said.contains("no such project") {
+                return Ok(BTreeMap::new());
+            }
+            if said.contains("invalid value 'pieces'") {
+                bail!(
+                    "{}'s command line keeps no pieces: it's from before it could",
+                    self.against
+                );
+            }
+            bail!("{project} as of {}: {}", self.against, said.trim());
+        }
+        let mut objects = BTreeMap::new();
+        for entry in std::fs::read_dir(out.join(project))? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|e| e == "pieces") {
+                let name = path
+                    .file_stem()
+                    .expect("it has an extension")
+                    .to_string_lossy();
+                objects.insert(name.into_owned(), kept(&std::fs::read(&path)?)?);
+            }
+        }
+        Ok(objects)
+    }
+
+    /// And as this one does.
+    fn now(&self, project: &'static dyn Project) -> anyhow::Result<BTreeMap<String, Vec<Kept>>> {
+        let request = Request {
+            project,
+            params: Value::Null,
+            printer: self.printer.printer(),
+            only: None,
+            want: Outputs {
+                pieces: true,
+                ..Outputs::default()
+            },
+            looks: Vec::new(),
+        };
+        let generated = generate(&request, Brepkit::new, &|_| {})?;
+        let mut objects = BTreeMap::new();
+        for file in &generated.files {
+            if let Some(name) = file.name.strip_suffix(".pieces") {
+                objects.insert(name.to_string(), kept(&file.bytes)?);
+            }
+        }
+        Ok(objects)
+    }
+
+    fn run(&self, output: Output) -> anyhow::Result<()> {
+        let root = std::process::Command::new("git")
+            .args(["rev-parse", "--show-toplevel"])
+            .output()
+            .context("running git")?;
+        ensure!(root.status.success(), "not in a git repo");
+        let root = PathBuf::from(String::from_utf8(root.stdout)?.trim());
+        let out = root.join("tmp/diff");
+        let step = out.join("diff.step");
+        if step.exists() {
+            std::fs::remove_file(&step)?;
+        }
+        let models = self.built(&root, &out.join("old"))?;
+        let kept = out.join("kept");
+        if kept.exists() {
+            std::fs::remove_dir_all(&kept)?;
+        }
+        let projects = match self.projects.is_empty() {
+            true => PROJECTS.to_vec(),
+            false => self.projects.clone(),
+        };
+        let mut compared = Vec::new();
+        let mut failed = Vec::new();
+        for project in projects {
+            let name = project.name();
+            eprintln!("Drawing {name}...");
+            let drawn = self
+                .old(&models, name, &kept)
+                .and_then(|old| Ok((old, self.now(project)?)));
+            let (mut old, mut new) = match drawn {
+                Ok(drawn) => drawn,
+                Err(error) => {
+                    failed.push(format!("{name}: {error:#}"));
+                    continue;
+                }
+            };
+            let mut objects: Vec<&String> = old.keys().chain(new.keys()).collect();
+            objects.sort();
+            objects.dedup();
+            for object in objects.into_iter().cloned().collect::<Vec<_>>() {
+                compared.push(Compared {
+                    label: format!("{name} {object}"),
+                    old: old.remove(&object).unwrap_or_default(),
+                    new: new.remove(&object).unwrap_or_default(),
+                });
+            }
+        }
+        eprintln!("Comparing...");
+        let diffs = diff(&compared, &|| Draw::new(Brepkit::new()))?;
+        failed.extend(diffs.failed);
+        if let Some(bytes) = &diffs.step {
+            std::fs::write(&step, bytes).with_context(|| format!("writing {}", step.display()))?;
+        }
+        let written = diffs.step.is_some().then_some(&step);
+        if output == Output::Json {
+            let changed = diffs.changed.iter().map(
+                |change| json!({"object": change.label, "piece": change.piece, "kinds": change.kinds}),
+            );
+            print_json(&json!({
+                "step": written,
+                "changed": changed.collect::<Value>(),
+                "failed": failed,
+            }))?;
+        } else {
+            for change in &diffs.changed {
+                println!(
+                    "{} / {}: {}",
+                    change.label,
+                    change.piece,
+                    change.kinds.join(", ")
+                );
+            }
+            match written {
+                Some(step) => println!("{}", step.display()),
+                None => println!("No piece differs from {}.", self.against),
+            }
+            for failed in &failed {
+                eprintln!("failed: {failed}");
+            }
+        }
+        ensure!(
+            failed.is_empty(),
+            "{} failed to draw or compare",
+            failed.len()
+        );
+        Ok(())
+    }
+}
+
 fn main() -> ExitCode {
     CompleteEnv::with_factory(Cli::command).complete();
     let cli = Cli::parse();
@@ -461,6 +744,7 @@ fn main() -> ExitCode {
             .map_err(Into::into),
         Command::Design(designed) => designed.run(output),
         Command::Generate(generate) => generate.run(output),
+        Command::Diff(diff) => diff.run(output),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
