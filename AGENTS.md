@@ -1,11 +1,20 @@
-3D models in build123d for a Snapmaker U1 (Extended firmware, 10.0.0.15),
-sliced in OrcaSlicer.
+3D models for a Snapmaker U1 (Extended firmware, 10.0.0.15), drawn in Rust
+with brepkit and sliced in OrcaSlicer.
 
 ## Layout
 
-* `<scope>/<thing>/<print>.py`: projects, one per print.
-* `python/build/`: what turns a project into Orca projects.
-* `python/designs/`: designs shared between projects.
+* `crates/generator`: the projects, and all that draws, lays out and audits
+  them. It knows no kernel and no printer: `Kernel` and `Printer` are handed
+  to it. To run in a browser, in time.
+  * `src/projects/`: projects, one per print, each in `PROJECTS` in `lib.rs`.
+  * `src/designs/`: designs shared between projects.
+* `crates/kernel-brepkit`: brepkit as a `Kernel`. The only AGPL dependency.
+* `crates/cli`: `models`, the command line, with the printer here. Its tests
+  hold each project to what build123d made of it.
+* `<scope>/<thing>/`: what a project includes (SVGs, JSON), its README, and
+  the Python it was first drawn in.
+* `python/`: the build123d those ran on, `slice.py`, `spools.py`, and the
+  G-code scripts' library.
 * `gcode/`: scripts that write G-code to `tmp/`.
 * `f` (`nix/f.sh`): TUI to generate, preview and upload. Never starts prints.
 * `TODO.md`: next steps per project.
@@ -13,13 +22,15 @@ sliced in OrcaSlicer.
 
 ## Projects
 
-A project is a Python file that draws with build123d and ends by calling
-`project()` from `python/build/cad.py`, whose docstring has the details. It
-passes `project()` the objects to print and views to only look at, each a
-function that draws it and a description. What can't be set from here, like a
-filament's cooling, goes in an object's `notes`, which `f` shows over its
-keys. An object is one or more pieces, each with its own name, color and
-slicer settings, which become its parts in Orca.
+A project is a type that is `Typed` (`crates/generator/src/project.rs`): a
+name, a description, parameters of a type of its own, and a `design` that
+turns those into a `Design` without drawing anything. Parameters are checked
+there, and one that can't be is an `Invalid` naming it. A design is the
+objects to print and views to only look at, each a closure that draws it and
+a description. What can't be set from here, like a filament's cooling, goes
+in an object's or the design's `tuning`, which `f` shows over its keys. An
+object is one or more `Piece`s, each with its own name, color and slicer
+settings, which become its parts in Orca.
 
 Each piece has its own color, and two positions from where it's drawn: `at`,
 where it sits when assembled, and `place`, where it's printed. Both are moves
@@ -27,44 +38,44 @@ and turns, never mirrors: a mirrored part is a piece of its own. A `View`
 draws nothing of an object's: it takes the pieces of the objects it `uses`,
 where they sit, and arranges them, adding whatever isn't printed, like bought
 hardware. A project's views are its assemblies; one with several objects
-passes `plates` to lay them out for printing. Some views still draw what they
-show themselves, as an `Object`, until they're converted.
+lists `plates` to lay them out for printing.
 
-Give pieces a `parent`, to group them in FreeCAD.
+Give pieces a `parent`, to group them in a CAD program.
 
-Generating, with `just generate FILE.py`, writes the project's Orca projects
-to `gen/`, and a STEP file of each object and view for FreeCAD. **Run it after
-each set of changes to a project.** It draws in worker processes, each of
-which runs the file again up to `project()`, so keep the file's top-level code
-fast, and don't rely on a cache one object fills being there for another.
+Each object is drawn on a thread and in a kernel of its own, with the design
+asked for again there: keep `design` fast, and make every solid an object
+uses with the `Draw` it's given.
 
-A project with many objects takes a while: `just generate FILE.py NAME...`
-writes just the objects and views named, and leaves the rest of `gen/`, the
-plates too, as it was. A view named takes the objects it uses that aren't as
-they were last drawn, so name those you changed with it. Generate everything
-once a change is done.
+`just generate PROJECT` writes the project's Orca projects to `gen/PROJECT/`,
+and a STEP file of each object and view. **Run it after each set of changes
+to a project.** `just generate PROJECT NAME...` writes just the objects and
+views named, and leaves the rest, the plates too, as it was: a view named
+takes the objects it uses. `just models list` has the projects' names, and
+`just models design PROJECT` what one makes; every command takes
+`--output json`, and `--help`.
 
-`just audit FILE.py [OBJECT]` lists an object's spots: edges left sharp, and
-slivers where cuts meet. Run it with generating, on what you changed. And
-`just shots FILE.py OBJECT audit` draws each close up, to `tmp/shots/`, as
-`just shots FILE.py OBJECT [X,Y,Z]` does the whole object, or any spot. **Look
-at a spot's pictures before calling it fixed, or deliberate.** What an object
-leaves sharp on purpose, it lists as its `skip_audit`: see
-`python/build/audit.py`.
+`just audit PROJECT [OBJECT]` lists an object's spots: edges left sharp, and
+slivers where cuts meet. Run it with generating, on what you changed. **Look
+at a spot before calling it fixed, or deliberate:** `just view PROJECT OBJECT`
+opens its STEP file in FreeCAD. What an object leaves sharp on purpose, it
+lists as its `skip_audit`: see `crates/generator/src/audit.rs`.
+`just models generate PROJECT --want fits,printing` lists how a view's pieces
+fit each other, gaps and overlaps, and how each piece prints: what's on the
+bed, and what overhangs.
 
-`just view FILE.py OBJECT` opens an object or view in FreeCAD, as an assembly
-of its pieces and groups, for the Assembly workbench's exploded views, and
-`just diff [REF]` shows in FreeCAD what the changes since REF (HEAD by
-default) do to each piece.
+`just shots` and `just diff` still take a project's Python file, where it has
+one, and draw that.
 
-## build123d
+## Drawing
 
 * Draw in 2D and extrude, rather than cutting solids from solids.
-* Draw something with many cells, like a honeycomb, as one
-  `Face(outline, holes)` extruded once: cutting, chamfering or lofting each
-  cell separately takes minutes or never finishes.
-* A clockwise polygon extrudes down: pass a direction, `(0, 0, 1)`, when it
-  matters.
+* Draw something with many cells, like a honeycomb, as one profile extruded
+  once.
+* Where several things are cut from one solid, fuse them and cut once.
+* brepkit refuses some cuts: faces that lie in each other, an edge that just
+  touches another. Draw what's cut a little past what it's cut from.
+* A project's test in `crates/cli/tests/` holds its volumes and bounds:
+  update what it expects only for a change that's meant.
 
 ## OrcaSlicer
 

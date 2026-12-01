@@ -2,18 +2,20 @@
 
 This is my repo for primarily 3d models for 3d printing.
 
-Models are drawn in Python with [build123d](https://github.com/gumyr/build123d)
-(with heavy LLM assistance) and then generated to Orca projects that
-pre-select important slicer options.
+Models are drawn in Rust (with heavy LLM assistance) with
+[brepkit](https://github.com/andymai/brepkit), in `crates/`, and then
+generated to Orca projects that pre-select important slicer options.
 
 The generated files are not checked-in; you can create them with:
 
 ```bash
-just generate path/to/file.py
+just models list
+just generate card-box
 ```
 
-this will generate files into `./gen/`. To regenerate only some of a project's
-objects and views, name them after the file.
+this will generate files into `./gen/card-box/`. To regenerate only some of a
+project's objects and views, name them after the project. A project's
+parameters can be set too: see `just models generate --help`.
 
 Dependencies:
 
@@ -21,7 +23,8 @@ Dependencies:
   [`direnv`](https://direnv.net/)
 * Without nix:
   - [`just`](https://just.systems/)
-  - [`uv`](https://docs.astral.sh/uv/)
+  - [`cargo`](https://rustup.rs/)
+  - [`uv`](https://docs.astral.sh/uv/), for slicing and the G-code scripts
   - [`orca-slicer`](https://github.com/OrcaSlicer/OrcaSlicer/releases) at least
     version 2.5.0 in your PATH
   - `$ORCA_SOURCE` set to a checkout of
