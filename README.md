@@ -51,6 +51,12 @@ Orca projects, G-code, or STL files, is licensed under any of
 
 at your option, except as noted below.
 
+### Contributions
+
+Unless you explicitly state otherwise, any contribution you submit for
+inclusion here is licensed as above, without any additional terms or
+conditions.
+
 ### Work by others
 
 These files were created by other authors, or are adapted from their work.
