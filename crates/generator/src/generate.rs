@@ -264,7 +264,13 @@ pub fn generate<K: Kernel + Send + 'static>(
         // The plates, unless some of what goes on them wasn't drawn.
         let on_plates = design.plates.iter().flatten();
         let plates = on_plates.clone().all(|name| drawn.contains_key(name));
-        let (files, warnings) = slicer::projects(&laid, &design, &request.printer, plates)?;
+        let (files, warnings) = slicer::projects(
+            request.project.name(),
+            &laid,
+            &design,
+            &request.printer,
+            plates,
+        )?;
         generated.files.extend(files);
         generated.warnings.extend(warnings);
     }

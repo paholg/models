@@ -192,8 +192,9 @@ impl Laid {
     }
 }
 
-/// A plate's name: what's on it, and the filament for each tool head.
-fn plate_name(on_it: &[&Laid], heads: &BTreeMap<String, u32>) -> String {
+/// A plate's name: the project, what's on it, and the filament for each tool
+/// head. The slicer names what it slices after it.
+fn plate_name(project: &str, on_it: &[&Laid], heads: &BTreeMap<String, u32>) -> String {
     let mut counts: Vec<(&str, usize)> = Vec::new();
     for laid in on_it {
         match counts.iter_mut().find(|(name, _)| *name == laid.name) {
@@ -222,12 +223,13 @@ fn plate_name(on_it: &[&Laid], heads: &BTreeMap<String, u32>) -> String {
             format!("T{head} {color}")
         })
         .collect();
-    format!("{}: {}", parts.join(", "), tools.join(", "))
+    format!("{project}: {}: {}", parts.join(", "), tools.join(", "))
 }
 
 /// The slicer projects of what's laid: `NAME.3mf` of each, and `plates.3mf`
 /// of the design's plates, if `plates`. And what to warn of.
 pub(crate) fn projects(
+    project: &str,
     laid: &[Laid],
     design: &Design,
     printer: &Printer,
@@ -276,8 +278,8 @@ pub(crate) fn projects(
         .collect();
 
     let mut files = Vec::new();
-    let mut write = |name: &str, project: orca::Project| {
-        let bytes = orca::write(&project).map_err(|why| failed(name, "orca", why))?;
+    let mut write = |name: &str, orca: orca::Project| {
+        let bytes = orca::write(&orca).map_err(|why| failed(name, "orca", why))?;
         files.push(File {
             name: format!("{name}.3mf"),
             bytes,
@@ -288,17 +290,17 @@ pub(crate) fn projects(
         // In the middle of the bed.
         let [w, h] = one.size();
         let at = one.at((bed[0] - w) / 2.0, (bed[1] - h) / 2.0, false);
-        let project = orca::Project {
+        let orca = orca::Project {
             bed,
             variants: printer.variants,
             settings: one.settings.clone(),
             plates: vec![orca::Plate {
-                name: plate_name(&[one], &heads),
+                name: plate_name(project, &[one], &heads),
                 objects: one.objects(&one.name, at, &heads, &[]),
                 pauses: one.pauses.clone(),
             }],
         };
-        write(&one.name, project)?;
+        write(&one.name, orca)?;
     }
     if packed.is_empty() {
         return Ok((files, warnings));
@@ -339,7 +341,7 @@ pub(crate) fn projects(
         ));
     }
     let mut copies: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut project = orca::Project {
+    let mut orca = orca::Project {
         bed,
         variants: printer.variants,
         settings: shared.clone(),
@@ -362,12 +364,12 @@ pub(crate) fn projects(
             objects.extend(one.objects(&name, at, &heads, &own));
         }
         let on_it: Vec<&Laid> = plate.iter().map(|(one, _)| *one).collect();
-        project.plates.push(orca::Plate {
-            name: plate_name(&on_it, &heads),
+        orca.plates.push(orca::Plate {
+            name: plate_name(project, &on_it, &heads),
             objects,
             pauses: pauses(on_it.iter().map(|l| &l.pauses)),
         });
     }
-    write("plates", project)?;
+    write("plates", orca)?;
     Ok((files, warnings))
 }
