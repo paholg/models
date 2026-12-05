@@ -71,7 +71,7 @@ fn it_generates_a_slicer_project_of_each_object_and_of_the_plates() {
     let names: Vec<&str> = made.files.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(
         names,
-        ["panels.step", "panels.3mf", "plates.3mf", "assembly.step"]
+        ["panels.step", "panels.3mf", "all.3mf", "assembly.step"]
     );
     assert!(made.files[1].bytes.starts_with(b"PK"));
     assert!(made.warnings.is_empty(), "{:?}", made.warnings);

@@ -189,10 +189,20 @@ running() {
   [[ -n $start && "$(started "$pid")" == "$start" ]]
 }
 
-# List $file's generated projects into $projects.
+# List $file's generated projects into $projects: the one of all its plates
+# first, if there is one.
 find_projects() {
+  local all="gen/$file/all.3mf" project
   shopt -s nullglob
-  projects=("gen/$file/"*.3mf)
+  projects=()
+  if [[ -e $all ]]; then
+    projects=("$all")
+  fi
+  for project in "gen/$file/"*.3mf; do
+    if [[ $project != "$all" ]]; then
+      projects+=("$project")
+    fi
+  done
   shopt -u nullglob
 }
 
@@ -501,10 +511,20 @@ while true; do
         continue
       fi
       printf '\n'
+      # Each line is a path and its name: all.3mf's in a view's color.
       project="$(
-        printf '%s\n' "${projects[@]}" |
-          fzf --delimiter / --with-nth -1 --height '~40%' --reverse --select-1
+        for project in "${projects[@]}"; do
+          name="${project##*/}"
+          if [[ $name == all.3mf ]]; then
+            name=$'\033[36m'"$name"$'\033[0m'
+          fi
+          printf '%s\t%s\n' "$project" "$name"
+        done |
+          fzf --ansi --delimiter '\t' --with-nth 2 --height '~40%' \
+            --reverse --select-1 |
+          cut -f1
       )" || continue
+      [[ -n $project ]] || continue
       # Orca writes a result.json into its working directory.
       (cd "${TMPDIR:-/tmp}" && launch orca orca-slicer "$OLDPWD/$project")
       status="Opened $project in OrcaSlicer."

@@ -226,7 +226,7 @@ fn plate_name(project: &str, on_it: &[&Laid], heads: &BTreeMap<String, u32>) -> 
     format!("{project}: {}: {}", parts.join(", "), tools.join(", "))
 }
 
-/// The slicer projects of what's laid: `NAME.3mf` of each, and `plates.3mf`
+/// The slicer projects of what's laid: `NAME.3mf` of each, and `all.3mf`
 /// of the design's plates, if `plates`. And what to warn of.
 pub(crate) fn projects(
     project: &str,
@@ -335,7 +335,7 @@ pub(crate) fn projects(
     dropped.dedup();
     if !dropped.is_empty() {
         warnings.push(format!(
-            "plates.3mf leaves out {}, which its objects don't share, and an object can't have \
+            "all.3mf leaves out {}, which its objects don't share, and an object can't have \
              of its own",
             dropped.join(", ")
         ));
@@ -370,6 +370,6 @@ pub(crate) fn projects(
             pauses: pauses(on_it.iter().map(|l| &l.pauses)),
         });
     }
-    write("plates", orca)?;
+    write("all", orca)?;
     Ok((files, warnings))
 }
