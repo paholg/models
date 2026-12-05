@@ -52,6 +52,16 @@ pub struct Round {
     pub depth: f64,
 }
 
+/// A groove for a tube stood on its end: of this diameter outside, and with
+/// a wall this thick.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Ring {
+    pub diameter: f64,
+    pub wall: f64,
+    pub depth: f64,
+}
+
 /// A pocket for something square, its corners rounded.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -86,15 +96,15 @@ pub struct Params {
     /// Front left.
     pub scale: Square,
     /// Front middle.
-    pub portafilter_stand: Round,
+    pub portafilter_stand: Ring,
     /// Front right.
     pub dosing_ring: Round,
     /// Back left.
     pub dosing_tray: Seat,
     /// Back middle.
-    pub tamper: Round,
-    /// Back right.
     pub wdt_stand: Round,
+    /// Back right.
+    pub tamper: Round,
     /// Room round each tool that's taken out and put back in use, a side.
     pub clearance: f64,
     /// And round those that stay but for cleaning: the portafilter stand
@@ -124,9 +134,12 @@ impl Default for Params {
                 corner: 12.0,
                 depth: 2.5,
             },
-            portafilter_stand: Round {
+            // A tube: its wall alone is in the tray, which holds it inside
+            // and out.
+            portafilter_stand: Ring {
                 diameter: 94.4,
-                depth: 7.5,
+                wall: 10.4,
+                depth: 10.0,
             },
             dosing_ring: Round {
                 diameter: 75.3,
@@ -169,6 +182,12 @@ enum Pocket {
         r: f64,
         depth: f64,
     },
+    /// A groove, from `r` in.
+    Ring {
+        r: f64,
+        wide: f64,
+        depth: f64,
+    },
     Square {
         size: DVec2,
         corner: f64,
@@ -189,6 +208,7 @@ impl Pocket {
     fn depth(&self) -> f64 {
         match *self {
             Pocket::Round { depth, .. }
+            | Pocket::Ring { depth, .. }
             | Pocket::Square { depth, .. }
             | Pocket::Seat { depth, .. } => depth,
         }
@@ -205,7 +225,7 @@ impl Pocket {
     /// or what stands in it, if that's more.
     fn size(&self) -> DVec2 {
         match *self {
-            Pocket::Round { r, .. } => DVec2::splat(2.0 * r),
+            Pocket::Round { r, .. } | Pocket::Ring { r, .. } => DVec2::splat(2.0 * r),
             Pocket::Square { size, .. } => size,
             Pocket::Seat {
                 r,
@@ -277,7 +297,11 @@ impl Tray {
                     corner: p.scale.corner + c,
                     depth: p.scale.depth,
                 },
-                round(p.portafilter_stand, p.snug),
+                Pocket::Ring {
+                    r: p.portafilter_stand.diameter / 2.0 + p.snug,
+                    wide: p.portafilter_stand.wall + 2.0 * p.snug,
+                    depth: p.portafilter_stand.depth,
+                },
                 round(p.dosing_ring, c),
             ],
             [
@@ -288,8 +312,8 @@ impl Tray {
                     round: p.roundover,
                     body: p.dosing_tray.body + 2.0 * c,
                 },
-                round(p.tamper, c),
                 round(p.wdt_stand, p.snug),
+                round(p.tamper, c),
             ],
         ];
         let widest = |i: usize| pockets[0][i].size().x.max(pockets[1][i].size().x);
@@ -422,6 +446,9 @@ impl Tray {
         let floor = top - pocket.depth();
         let face = match pocket {
             Pocket::Round { r, .. } => Profile::circle(at, r),
+            Pocket::Ring { r, wide, .. } => {
+                Profile::circle(at, r).difference(&Profile::circle(at, r - wide))?
+            }
             Pocket::Square { size, corner, .. } => Profile::rounded_rectangle(at, size, corner),
             Pocket::Seat {
                 r,
@@ -556,8 +583,23 @@ impl Typed for Project {
                 "the cove's radius is less than the seat's depth",
             );
         }
+        let stand = p.portafilter_stand;
+        if stand.diameter <= 0.0 {
+            return wrong("portafilter_stand.diameter", "it must be more than nothing");
+        }
+        if stand.wall + 2.0 * p.snug <= 2.0 * p.roundover {
+            return wrong(
+                "portafilter_stand.wall",
+                "its groove is no wider than its rims' roundovers",
+            );
+        }
+        if stand.diameter / 2.0 - stand.wall - p.snug <= p.roundover {
+            return wrong(
+                "portafilter_stand.wall",
+                "it leaves nothing of the tray inside the stand",
+            );
+        }
         for (field, tool) in [
-            ("portafilter_stand", p.portafilter_stand),
             ("dosing_ring", p.dosing_ring),
             ("tamper", p.tamper),
             ("wdt_stand", p.wdt_stand),

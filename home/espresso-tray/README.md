@@ -8,14 +8,17 @@ in one piece, from `gen/espresso-tray/assembly.step`.
 | Where        | Tool              | Tool's size                 | Depth |
 | ------------ | ----------------- | --------------------------- | ----- |
 | Front left   | Scale's plate     | 101 x 101, corners about 12 | 2.5   |
-| Front middle | Portafilter stand | 94.4 across                 | 7.5   |
+| Front middle | Portafilter stand | 94.4 across, its wall 10.4  | 10    |
 | Front right  | Dosing ring       | 75.3 across                 | 5     |
 | Back left    | Dosing tray       | 44 across its foot          | 6     |
-| Back middle  | Tamper            | 58.4 across                 | 5     |
-| Back right   | WDT stand         | 51.5 across                 | 7.5   |
+| Back middle  | WDT stand         | 51.5 across                 | 7.5   |
+| Back right   | Tamper            | 58.4 across                 | 5     |
 
 Each pocket is its tool's size and 0.75 mm more a side; but 0.2 mm for the
 portafilter stand and the WDT stand, which stay in but for cleaning.
+
+* The portafilter stand is a tube, and its pocket a groove for its wall:
+  the tray holds it inside and out.
 
 * The scale is an Acaia Lunar: 105 x 105 x 15 mm by Acaia's product sheet.
   Its bottom 2 mm is a plate about 101 mm wide, by that sheet's drawing,
