@@ -1,4 +1,4 @@
-//! The party sign, in brepkit: held to what home/party/sign.py makes.
+//! The party sign, in brepkit: held to what build123d made of it.
 
 use generator::{Draw, PROJECTS, Printer};
 use glam::DVec3;

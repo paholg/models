@@ -1,5 +1,5 @@
-//! The Magic Octagon's coins, in brepkit: held to what
-//! games/magic-octagon/{coin,coin120,gold,rotating}.py make.
+//! The Magic Octagon's coins, in brepkit: held to what build123d
+//! made of them.
 
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;

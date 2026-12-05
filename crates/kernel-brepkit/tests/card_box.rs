@@ -1,4 +1,4 @@
-//! The card box's panels (python/designs/card_box.py, less its art), drawn
+//! The card box's panels, as build123d first drew them and less their art, drawn
 //! as a project would: with `generator`'s `Draw` and `Solid`, and nothing of
 //! brepkit's. It follows the Python step for step, under the same names, and
 //! is checked against build123d's volumes.
@@ -538,7 +538,7 @@ fn the_default_box_is_build123ds() {
     assert_panels(Args::default(), expect);
 }
 
-/// A box from the spike's sweep of them: short and wide, its seam steep.
+/// A box from a sweep of them: short and wide, its seam steep.
 fn swept() -> Args {
     Args {
         sleeve: [71.81, 71.14],
@@ -574,7 +574,7 @@ fn a_swept_box_is_build123ds() {
 
 /// That box's pockets, cut as a room and then a notch whose face lies on
 /// the room's: brepkit can only mesh its way to the second cut, and where
-/// it did, the spike got a front panel that wasn't a solid. Here it fails.
+/// it did, a spike got a front panel that wasn't a solid. Here it fails.
 #[test]
 fn a_cut_brepkit_would_mesh_fails() {
     let args = Args {

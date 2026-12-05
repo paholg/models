@@ -5,7 +5,7 @@
 //! `well` for each stack, less the `cuts` of a `Slot` through a wall beside
 //! it, and a `notch` where that slot goes down through the floor.
 //!
-//! This is python/designs/tray.py's, as far as the projects here use it.
+//! This is what build123d first drew, as far as the projects here use it.
 
 use glam::{DVec2, DVec3, dvec2, dvec3};
 

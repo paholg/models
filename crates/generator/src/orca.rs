@@ -2,7 +2,7 @@
 //!
 //! What Orca needs of each member is from its reader, `_BBS_3MF_Importer` in
 //! `src/libslic3r/Format/bbs_3mf.cpp`, and from opening and slicing what
-//! spike/orca-3mf wrote, which has what each thing here was found by.
+//! a spike of this wrote.
 //!
 //! The project is a "published" one: it applies the settings it lists over
 //! whatever presets Orca has selected, and carries no presets of its own.

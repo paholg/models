@@ -34,7 +34,7 @@
 //! top's is from its center, its y toward the back. Each layer is a piece of
 //! its own, `art_depth` deep, less the layers after it.
 //!
-//! This is python/designs/card_box.py's box.
+//! This is the box build123d first drew.
 //!
 //! `seam_test` and `magnet_test` are its fits, to try before printing one.
 

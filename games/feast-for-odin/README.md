@@ -104,6 +104,7 @@ by Printables user [@DewLeen_91662](https://www.printables.com/@DewLeen_91662),
 a remix of A Feast for Odin (+exp) Organizer / Insert by
 [@RiftForge3D3](https://www.printables.com/@RiftForge3D3). They are licensed
 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/), and so
-are the card trays here, as adaptations of them: `deck_tray()` in `insert.py`,
+are the card trays here, as adaptations of them: `deck_tray()` in
+`crates/generator/src/projects/feast_for_odin/decks.rs`,
 and the trays generated from it. The original files are in
 [`card-trays/`](card-trays/README.md).

@@ -1,7 +1,7 @@
 """Slice an Orca project from the command line, to check what a print comes out as.
 
 Orca's CLI knows nothing of the GUI's presets, and ignores the settings a
-published project (see build/build.py) carries, so this does both by hand: it
+published project (see crates/generator/src/orca.rs) carries, so this does both by hand: it
 flattens a machine, a process and a filament preset from Orca's bundled
 profiles and my own,
 lays the project's settings over them, and slices with the result.
@@ -22,10 +22,10 @@ import os
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
-
-from build.orca import published
+from xml.sax.saxutils import unescape
 
 ROOT = Path(__file__).resolve().parents[1]
 ORCA = Path.home() / ".config/OrcaSlicer"
@@ -33,6 +33,28 @@ ORCA = Path.home() / ".config/OrcaSlicer"
 # them from the source of the same version instead.
 BUNDLED = Path(os.environ["ORCA_SOURCE"]) / "resources/profiles"
 KINDS = ("machine", "process", "filament")
+CORE = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
+MODEL = "3D/3dmodel.model"
+
+
+def published(project: Path) -> dict[str, str]:
+    """The settings a published project applies."""
+    model = ET.fromstring(zipfile.ZipFile(project).read(MODEL))
+    tags = {
+        m.get("name"): unescape(m.text or "")
+        for m in model.iterfind(f"{{{CORE}}}metadata")
+    }
+    config = dict(
+        line.split(" = ", 1)
+        for line in tags.get("orca_published_config", "").splitlines()
+    )
+    # A project with nothing to apply still carries a setting, unlisted. One
+    # written for every extruder variant is read back as one.
+    settings = {}
+    for key in json.loads(tags.get("orca_published_keys") or "[]"):
+        base, _, variant = key.partition("#")
+        settings[base] = config[base].split(",")[0] if variant else config[base]
+    return settings
 
 
 def presets() -> dict[str, dict[str, dict]]:

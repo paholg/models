@@ -1,9 +1,0 @@
-{
-  "name": "brepkit-spike",
-  "type": "module",
-  "private": true,
-  "dependencies": {
-    "brepkit-wasm": "^4.11.57",
-    "opentype.js": "^1.3.4"
-  }
-}

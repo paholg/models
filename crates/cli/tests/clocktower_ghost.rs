@@ -1,5 +1,5 @@
 //! The Clocktower ghost, in brepkit: held to what
-//! games/blood-on-the-clocktower/ghost.py makes.
+//! build123d made of it.
 
 use generator::{Draw, Printer, Typed, projects::clocktower_ghost::Project};
 use glam::DVec3;

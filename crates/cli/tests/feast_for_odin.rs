@@ -1,5 +1,5 @@
 //! The Feast for Odin insert, in brepkit: held to what
-//! games/feast-for-odin/insert.py makes.
+//! build123d made of it.
 
 use generator::{Draw, Printer, Typed, projects::feast_for_odin::Project};
 use glam::DVec3;

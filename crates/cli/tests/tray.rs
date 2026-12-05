@@ -1,5 +1,5 @@
 //! The trays' building blocks, in brepkit: held to what
-//! python/designs/tray.py makes.
+//! build123d made of it.
 
 use generator::Draw;
 use generator::designs::tray::well;

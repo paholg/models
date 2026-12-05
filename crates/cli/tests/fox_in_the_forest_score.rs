@@ -1,5 +1,5 @@
 //! The Fox in the Forest's score tracker, in brepkit: held to what
-//! games/fox-in-the-forest/score.py makes, for magnets and, with its
+//! build123d made of it, for magnets and, with its
 //! `detent` changed, for arms.
 //!
 //! But for the numbers. build123d's are 135.403 mm³, and cutting them from

@@ -1,5 +1,5 @@
 //! The Fox in the Forest box, in brepkit: held to what
-//! games/fox-in-the-forest/box.py makes.
+//! build123d made of it.
 
 use generator::{Design, Draw, OrcaSettings, PROJECTS, Printer, SurfacePattern};
 use glam::DVec3;

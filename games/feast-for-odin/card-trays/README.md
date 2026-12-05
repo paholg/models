@@ -22,7 +22,8 @@ The files are unmodified from the Printables download:
 * `weapon_cards_tray_x2.stl`: print twice, for the weapon cards and the setup
   occupation cards.
 
-`../insert.py` redraws them in `deck_tray()`, a bit shorter and with a low lip
+`deck_tray()` in `crates/generator/src/projects/feast_for_odin/decks.rs` redraws
+them, a bit shorter and with a low lip
 across the back for better packing in the box. That function, and the trays
 generated from it, are therefore adaptations of these files, and carry the same
 license. The rest of this repository is not covered by it.

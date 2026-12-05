@@ -1,5 +1,5 @@
 //! The PaperS3's wall plate, in brepkit: held to what
-//! home/paper-s3/wallplate.py makes.
+//! build123d made of it.
 
 use std::collections::BTreeMap;
 

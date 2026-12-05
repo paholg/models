@@ -29,7 +29,7 @@
 //! The insert prints as it lies, in one color, with the labels inlaid in its
 //! top in two more.
 //!
-//! This is python/designs/crew.py's.
+//! This is what build123d first drew.
 
 use glam::{DVec2, DVec3, dvec2, dvec3};
 

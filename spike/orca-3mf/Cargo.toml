@@ -1,9 +1,0 @@
-[package]
-name = "orca-3mf"
-version = "0.0.0"
-edition = "2024"
-publish = false
-
-[dependencies]
-# Deflate in pure Rust (miniz_oxide), and no clock: both hold in a browser.
-zip = { version = "2", default-features = false, features = ["deflate"] }

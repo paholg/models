@@ -734,7 +734,7 @@ fn by_ends(edges: &[Edge], pick: impl Fn(DVec3, DVec3) -> bool) -> Vec<generator
 }
 
 /// A 60 by 40 by 20 block with a pocket 5 from its sides and 2 from its
-/// foot, as spike/brepkit/fillets.py draws it for build123d's volumes.
+/// foot, as it was drawn for build123d's volumes.
 fn tray(kernel: &mut Brepkit) -> SolidId {
     let block_ = block(kernel, [0.0, 0.0, 0.0], [60.0, 40.0, 20.0]);
     let pocket = block(kernel, [5.0, 5.0, 2.0], [55.0, 35.0, 22.0]);

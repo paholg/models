@@ -1,5 +1,5 @@
 {
-  description = "build123d models";
+  description = "3D models, drawn in Rust";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -88,7 +88,7 @@
           pkgs.orbitron
         ];
 
-        # Include native dependencies for build123d with uv.
+        # Include native dependencies for the Python packages with uv.
         uv = pkgs.symlinkJoin {
           name = "uv";
           paths = [ pkgs.uv ];
@@ -98,9 +98,6 @@
               pkgs.lib.makeLibraryPath (
                 with pkgs;
                 [
-                  expat
-                  libGL
-                  libx11
                   stdenv.cc.cc.lib
                   zlib
                 ]
@@ -148,8 +145,6 @@
               cargo-machete
               cargo-nextest
               freecad
-              # Turns the SVGs `just shots` draws into PNGs.
-              imagemagick
               just
               prusa-slicer
               ruff
@@ -176,16 +171,6 @@
           ORCA_APPIMAGE = orca-appimage;
 
           FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = fonts; };
-          # For build123d, whose fontconfig is older than the system's and warns at
-          # every line of its config files: only the fonts. python/build/cad.py.
-          CAD_FONTCONFIG_FILE = pkgs.writeText "cad-fonts.conf" ''
-            <?xml version="1.0"?>
-            <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
-            <fontconfig>
-              ${pkgs.lib.concatMapStrings (font: "<dir>${font}</dir>") fonts}
-              <cachedir prefix="xdg">fontconfig-cad</cachedir>
-            </fontconfig>
-          '';
         };
       }
     );

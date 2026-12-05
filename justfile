@@ -1,5 +1,5 @@
-# Lint, check the formatting of, and type-check the repo's Python: the projects,
-# python/ and gcode/. And lint, check the formatting of, and test its Rust:
+# Lint, check the formatting of, and type-check the repo's Python: python/,
+# gcode/ and what lays a project's parts out. And lint, check the formatting of, and test its Rust:
 # crates/.
 check:
     ruff check

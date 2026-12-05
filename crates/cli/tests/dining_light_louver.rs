@@ -1,5 +1,5 @@
 //! The dining light's louver, in brepkit: held to what
-//! home/dining-light/louver.py makes.
+//! build123d made of it.
 
 use generator::{Draw, PROJECTS, Printer};
 use glam::{DVec3, dvec3};

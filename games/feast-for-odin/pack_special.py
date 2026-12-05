@@ -1,5 +1,5 @@
 """Lay the special tiles out on their two boards and write special_layout.json,
-which insert.py reads, rather than packing the tiles each time it draws.
+which the insert reads, rather than packing the tiles each time it's drawn.
 
 Run: just python games/feast-for-odin/pack_special.py
 
@@ -14,7 +14,7 @@ footprint its cells grown by the pocket clearance plus half the gap; the gap
 is the widest for which some order of the tiles packs. The pack is then
 centered as far as it can be. Tiles may rotate, not flip.
 
-What it writes, for each board: its size as packed, which insert.py centers
+What it writes, for each board: its size as packed, which the insert centers
 on the board it draws, the gap, and each tile's cells, as [col, row], and
 where its cell origin is on the board, in mm.
 """
@@ -33,8 +33,8 @@ FORGE_W = 86.0  # the sections' widths
 OTHERS_W = 209.0
 BOARD_Y = 215.0  # the boards' depth
 CORNER_R = 45.0  # the boards' corners' radius
-# The forge board's icon, [x0, y0, x1, y1] on the board: forge_icon_at and
-# forge_icon_w in insert.py.
+# The forge board's icon, [x0, y0, x1, y1] on the board: FORGE_ICON_AT and
+# FORGE_ICON_W in crates/generator/src/projects/feast_for_odin/special.rs.
 ICON = [29.0, 14.3, 61.0, 41.7]
 GAPS = np.arange(2.0, 30.01, 0.25)  # the gaps to try
 ORDERS = 24  # tile orders to try per gap

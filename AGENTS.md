@@ -11,10 +11,8 @@ with brepkit and sliced in OrcaSlicer.
 * `crates/kernel-brepkit`: brepkit as a `Kernel`. The only AGPL dependency.
 * `crates/cli`: `models`, the command line, with the printer here. Its tests
   hold each project to what build123d made of it.
-* `<scope>/<thing>/`: what a project includes (SVGs, JSON), its README, and
-  the Python it was first drawn in.
-* `python/`: the build123d those ran on, `slice.py`, `spools.py`, and the
-  G-code scripts' library.
+* `<scope>/<thing>/`: what a project includes (SVGs, JSON), and its README.
+* `python/`: `slice.py`, `spools.py`, and the G-code scripts' library.
 * `gcode/`: scripts that write G-code to `tmp/`.
 * `f` (`nix/f.sh`): TUI to generate, preview and upload. Never starts prints.
 * `TODO.md`: next steps per project.

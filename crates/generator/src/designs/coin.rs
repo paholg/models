@@ -17,7 +17,7 @@
 //! In a half's own frame the face is at z = 0 and the glue side is up; the
 //! second half goes on the first turned over the x axis.
 //!
-//! This is python/designs/coin.py's coin.
+//! This is the coin build123d first drew.
 
 use std::collections::BTreeMap;
 

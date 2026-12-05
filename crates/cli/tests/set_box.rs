@@ -1,4 +1,4 @@
-//! The SET box, in brepkit: held to what games/set/box.py makes.
+//! The SET box, in brepkit: held to what build123d made of it.
 
 use generator::{Draw, PROJECTS, Printer};
 use glam::DVec3;

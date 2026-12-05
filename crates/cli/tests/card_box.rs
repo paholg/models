@@ -1,5 +1,5 @@
 //! The card box, from its parameters to its files, in brepkit: held to what
-//! python/designs/card_box.py makes of the same box.
+//! build123d made of the same box.
 
 use generator::designs::card_box::CardBox;
 use generator::{
