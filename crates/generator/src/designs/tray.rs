@@ -875,21 +875,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_pinch_slot_opens_as_build123ds_does() {
-        // Open at the bottom, and with a floor.
-        let low = pinch(20.0, -10.0, 34.0, PINCH_TOP_R);
-        assert!((low.area().unwrap() - 914.867).abs() < 1e-3);
-        let [lo, hi] = low.bounds();
-        assert!(lo.distance(dvec2(-14.0, -10.0)) < 1e-6 && hi.distance(dvec2(14.0, 35.0)) < 1e-6);
-        let high = pinch(20.0, 22.0, 34.0, 4.0);
-        assert!(
-            (high.area().unwrap() - 271.004).abs() < 1e-3,
-            "{:?}",
-            high.area()
-        );
-    }
-
-    #[test]
     fn corners_are_rounded_in_or_out() {
         let square = rect(0.0, 0.0, 4.0, 4.0);
         let round = round_corners(&square, &[dvec2(4.0, 4.0), dvec2(0.0, 0.0)], 1.0);

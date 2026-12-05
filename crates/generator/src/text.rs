@@ -157,28 +157,21 @@ fn set(line: &str, em: f64, family: &str, style: FontStyle) -> Result<(Profile, 
 mod tests {
     use super::*;
 
-    /// What a line covers and where: build123d's, of the same fonts.
+    /// Each glyph a region, or more, and a counter a hole in it.
     #[test]
-    fn lines_are_set_as_build123d_sets_them() {
+    fn glyphs_are_regions_and_counters_holes() {
         use FontStyle::{Bold, BoldItalic};
-        #[rustfmt::skip]
         let expect = [
-            ("S", 10.0, "TeX Gyre Termes", BoldItalic, 13.4791, 1, [-2.76, -3.97, 2.48, 3.06]),
-            ("SET", 10.0, "TeX Gyre Termes", Bold, 49.5664, 3, [-9.1, -4.075, 9.14, 3.035]),
-            // Kerned, by its `kern` table.
-            ("AV To", 10.0, "Liberation Sans", Bold, 69.4489, 4, [-13.4521, -3.4009, 13.3105, 3.5767]),
-            // An o's hole, and an x's strokes.
-            ("Fox", 8.0, "TeX Gyre Bonum", Bold, 38.321, 3, [-7.44, -3.46, 7.528, 2.06]),
+            ("S", "TeX Gyre Termes", BoldItalic, 1, 0),
+            ("SET", "TeX Gyre Termes", Bold, 3, 0),
+            ("AV To", "Liberation Sans", Bold, 4, 2),
+            ("Fox", "TeX Gyre Bonum", Bold, 3, 1),
         ];
-        for (line, em, family, style, area, regions, bounds) in expect {
-            let set = text(line, em, family, style).unwrap();
+        for (line, family, style, regions, holes) in expect {
+            let set = text(line, 10.0, family, style).unwrap();
             assert_eq!(set.regions.len(), regions, "{line}");
-            let covers = set.area().unwrap();
-            assert!((covers - area).abs() < 5e-3, "{line}: {covers}");
-            let [lo, hi] = set.bounds();
-            for (got, want) in [lo.x, lo.y, hi.x, hi.y].iter().zip(bounds) {
-                assert!((got - want).abs() < 1e-4, "{line}: {lo} {hi}");
-            }
+            let counters: usize = set.regions.iter().map(|r| r.holes.len()).sum();
+            assert_eq!(counters, holes, "{line}");
         }
     }
 

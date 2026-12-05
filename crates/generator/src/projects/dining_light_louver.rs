@@ -344,4 +344,18 @@ mod tests {
         assert!((p.warp(end + 5.0) - p.warp(end) - 5.0).abs() < 1e-9);
         assert!((p.warp(end) - (p.length / 2.0 - p.end_length)).abs() < 1e-9);
     }
+
+    #[test]
+    fn what_cant_be_a_louver_names_the_measure() {
+        use serde_json::json;
+        for (params, field) in [
+            (json!({"stretch": 0.5}), "stretch"),
+            (json!({"screw": 20}), "screw"),
+            (json!({"rail": 70}), "interior_width"),
+        ] {
+            let wrong = crate::Project::design(&Project, &params, &Printer::u1());
+            let wrong = wrong.err().unwrap();
+            assert!(format!("{wrong:?}").contains(field), "{wrong:?}");
+        }
+    }
 }

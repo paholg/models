@@ -41,3 +41,23 @@ impl Typed for Project {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn what_cant_be_a_box_names_the_measure() {
+        for (params, field) in [
+            (json!({"seam_drop": 0}), "seam_drop"),
+            (json!({"lid_back_height": 5}), "lid_back_height"),
+            (json!({"sleeve": [40, 92.5]}), "sleeve"),
+            (json!({"magnets": {"cover": "thin"}}), "magnets.cover"),
+        ] {
+            let wrong = crate::Project::design(&Project, &params, &Printer::u1());
+            assert_eq!(wrong.err().unwrap().field, field);
+        }
+    }
+}

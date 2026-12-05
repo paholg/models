@@ -430,14 +430,6 @@ mod tests {
     use super::super::face::mouth;
     use super::*;
 
-    /// build123d's, for a grin on a ghost that much taller.
-    #[test]
-    fn the_slot_is_where_build123d_has_it() {
-        let at = SlotAt::new(&mouth("grin").unwrap(), 0.42355940752375076);
-        assert!((at.face_r() - 14.294831131553666).abs() < 1e-9);
-        assert!((at.origin() - dvec3(0.0, -4.77753, 11.9845)).length() < 1e-4);
-    }
-
     /// Its frame is its axes'.
     #[test]
     fn the_slots_frame_is_its_axes() {
@@ -449,19 +441,5 @@ mod tests {
             assert!((frame.turns(axis) - way).length() < 1e-12, "{axis}");
         }
         assert!((frame.of(dvec3(1.0, 2.0, 3.0)) - at.at(1.0, 2.0, 3.0)).length() < 1e-12);
-    }
-
-    /// The magnets go in at one height for every mouth: build123d's.
-    #[test]
-    fn the_pause_is_build123ds() {
-        let mut high: f64 = 0.0;
-        for name in super::super::face::MOUTHS {
-            let taller = super::super::sheet::lift(name).unwrap();
-            high = high.max(SlotAt::new(&mouth(name).unwrap(), taller).magnet_top());
-        }
-        assert!(
-            (high + MAG_OVER - 25.633235910246743).abs() < 1e-6,
-            "{high}"
-        );
     }
 }

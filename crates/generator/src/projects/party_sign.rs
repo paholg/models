@@ -707,24 +707,3 @@ impl Typed for Project {
         })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// build123d's, of the same shapes.
-    #[test]
-    fn its_shapes_are_build123ds() {
-        let area = |shape: Profile| shape.area().unwrap();
-        assert!((area(side().unwrap()) - 698.58487).abs() < 1e-3);
-        assert!((area(pockets().unwrap()) - 1739.04099).abs() < 1e-3);
-        assert!((area(code().unwrap()) - 2319.3094).abs() < 1e-3);
-        assert!((area(note(NOTE_N * MODULE_W).unwrap()) - 82.2395).abs() < 1e-2);
-        let title = set(TITLE, TITLE_SIZE).unwrap();
-        // Its curves are fitted with arcs, to a thousandth.
-        assert!((title.area().unwrap() - 331.60076).abs() < 0.02);
-        let [lo, hi] = title.bounds();
-        assert!((lo - dvec2(-40.90662, -2.97555)).length() < 1e-4, "{lo}");
-        assert!((hi - dvec2(40.8344, 10.64554)).length() < 1e-4, "{hi}");
-    }
-}

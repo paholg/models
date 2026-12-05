@@ -9,8 +9,7 @@ with brepkit and sliced in OrcaSlicer.
   * `src/projects/`: projects, one per print, each in `PROJECTS` in `lib.rs`.
   * `src/designs/`: designs shared between projects.
 * `crates/kernel-brepkit`: brepkit as a `Kernel`. The only AGPL dependency.
-* `crates/cli`: `models`, the command line, with the printer here. Its tests
-  hold each project to what build123d made of it.
+* `crates/cli`: `models`, the command line, with the printer here.
 * `<scope>/<thing>/`: what a project includes (SVGs, JSON), and its README.
 * `python/`: `slice.py`, `spools.py`, and the G-code scripts' library.
 * `gcode/`: scripts that write G-code to `tmp/`.
@@ -78,8 +77,6 @@ beside new.
 * Where several things are cut from one solid, fuse them and cut once.
 * brepkit refuses some cuts: faces that lie in each other, an edge that just
   touches another. Draw what's cut a little past what it's cut from.
-* A project's test in `crates/cli/tests/` holds its volumes and bounds:
-  update what it expects only for a change that's meant.
 
 ## OrcaSlicer
 

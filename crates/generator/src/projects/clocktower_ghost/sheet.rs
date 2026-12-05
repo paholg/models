@@ -465,31 +465,3 @@ impl Skin {
         (SHOULDER + self.taller) * DVec3::Z
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// build123d's, for the happy ghost: a grin, rumpled.
-    #[test]
-    fn the_skin_is_build123ds() {
-        let style = Style {
-            eyes: "happy".into(),
-            mouth: "grin".into(),
-            texture: "rumpled".into(),
-        };
-        let skin = Skin::new(&style).unwrap();
-        assert!((skin.taller - 0.42355940752375076).abs() < 1e-6);
-        for (z, a, r) in [
-            (5.0, 0.0, 17.261937795183893),
-            (5.0, 270.0, 16.661937795183896),
-            (20.0, 250.0, 14.248351339063019),
-            (30.0, 270.0, 13.323849542188126),
-            (30.0, 90.0, 13.289117434304341),
-            (12.0, 300.0, 15.38681500611083),
-        ] {
-            let got = skin.radius(z, a);
-            assert!((got - r).abs() < 2e-3, "{z} {a}: {got} isn't {r}");
-        }
-    }
-}

@@ -314,7 +314,7 @@ fn inlay(draw: &Draw, i: usize, cut: bool) -> Result<Solid, Failed> {
 
 /// The insert cut square, before any edge is eased: less a game's own cuts,
 /// `side`, the main cards' floor raised by `bump`. Each cut in turn.
-pub fn carved(draw: &Draw, side: Vec<Solid>, bump: f64) -> Result<Solid, Failed> {
+fn carved(draw: &Draw, side: Vec<Solid>, bump: f64) -> Result<Solid, Failed> {
     let mut cuts = main_cuts(draw, bump)?;
     cuts.extend(token_cuts(draw)?);
     cuts.extend(side);

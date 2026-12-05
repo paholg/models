@@ -404,13 +404,3 @@ impl Typed for Journey {
         design(journey_cuts, 0.0, "communication", rectangles)
     }
 }
-
-/// Each game's own cuts, for a test to measure the stages by.
-#[doc(hidden)]
-pub fn side_cuts(draw: &Draw, journey: bool) -> Result<Vec<Solid>, Failed> {
-    if journey {
-        journey_cuts(draw)
-    } else {
-        tile_cuts(draw)
-    }
-}

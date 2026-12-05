@@ -15,3 +15,16 @@ pub struct Printer {
     /// head for each kind of nozzle it takes.
     pub variants: u8,
 }
+
+#[cfg(test)]
+impl Printer {
+    /// A U1, for a test to design for.
+    pub(crate) fn u1() -> Self {
+        Self {
+            toolheads: 4,
+            bed: DVec3::splat(270.0),
+            nozzle: 0.4,
+            variants: 8,
+        }
+    }
+}

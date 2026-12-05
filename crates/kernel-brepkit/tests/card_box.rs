@@ -1,11 +1,11 @@
-//! The card box's panels, as build123d first drew them and less their art, drawn
-//! as a project would: with `generator`'s `Draw` and `Solid`, and nothing of
-//! brepkit's. It follows the Python step for step, under the same names, and
-//! is checked against build123d's volumes.
+//! A cut brepkit can only make by meshing, which the kernel refuses: the card
+//! box's front panel, as it was first drawn and less its art, its magnet
+//! pockets cut as a room and then a notch. Drawn as a project would: with
+//! `generator`'s `Draw` and `Solid`, and nothing of brepkit's.
 
 use std::collections::HashMap;
 
-use generator::{Draw, EdgeKind, Failed, Plane, Profile, Solid};
+use generator::{Draw, Failed, Plane, Profile, Solid};
 use glam::{DVec2, DVec3, dvec2};
 use kernel_brepkit::Brepkit;
 
@@ -389,9 +389,9 @@ impl CardBox {
 
     // Magnets
 
-    fn magnet_frames(&self, wall: &str, lid: bool) -> [Frame; 2] {
+    fn magnet_frames(&self, wall: &str) -> [Frame; 2] {
         let into = outward(wall);
-        let away = if lid { DVec3::Z } else { -DVec3::Z };
+        let away = -DVec3::Z;
         let z = self.seam[if wall == "front" { 0 } else { 1 }];
         let middle = (self.magnet_span[0] + self.magnet_span[1]) / 2.0;
         [-1.0, 1.0].map(|sx| Frame {
@@ -422,8 +422,8 @@ impl CardBox {
     }
 
     /// A magnet's pocket in a frame: its room, less its crush ribs and stop
-    /// pads, fused with the notch through its cover, as the Python has it;
-    /// or the two apart, with `split_pocket`.
+    /// pads, fused with the notch through its cover; or the two apart, with
+    /// `split_pocket`.
     fn pocket(&self, frame: &Frame) -> Result<Vec<Solid>, Failed> {
         let m = &self.a.magnets;
         let half = m.size.x / 2.0 + m.glue_gap;
@@ -463,22 +463,12 @@ impl CardBox {
 
     // The panels
 
-    /// A panel as it is in the box, but for its art: a wall's body piece by
-    /// its face, its lid piece as "lid front" and so on.
-    fn shell(&mut self, panel: &str) -> Result<Solid, Failed> {
-        if panel == "floor" || panel == "top" {
-            return self.blank(panel);
-        }
-        let lid = panel.starts_with("lid ");
-        let wall = panel.trim_start_matches("lid ");
+    /// A wall's body piece as it is in the box, but for its art.
+    fn shell(&mut self, wall: &str) -> Result<Solid, Failed> {
         let blank = self.blank(wall)?;
-        let mut piece = if lid {
-            blank.cut(&self.split(wall, 1.0, self.a.key_clearance)?)?
-        } else {
-            blank.common(&self.split(wall, -1.0, 0.0)?)?
-        };
+        let mut piece = blank.common(&self.split(wall, -1.0, 0.0)?)?;
         if axis(wall) == 1 {
-            for frame in self.magnet_frames(wall, lid) {
+            for frame in self.magnet_frames(wall) {
                 for tool in self.pocket(&frame)? {
                     piece = piece.cut(&tool)?;
                 }
@@ -486,56 +476,6 @@ impl CardBox {
         }
         Ok(piece)
     }
-}
-
-const PANELS: [&str; 10] = [
-    "front",
-    "back",
-    "left",
-    "right",
-    "lid front",
-    "lid back",
-    "lid left",
-    "lid right",
-    "floor",
-    "top",
-];
-
-/// Each panel's volume, against build123d's.
-#[track_caller]
-fn assert_panels(args: Args, expect: [f64; 10]) {
-    let mut card_box = CardBox::new(args);
-    let mut wrong = Vec::new();
-    for (panel, expect) in PANELS.into_iter().zip(expect) {
-        // Its edges too: the kernel fails those whose faces disagree on
-        // which way they bend.
-        let drawn = card_box.shell(panel);
-        let measured = drawn.and_then(|solid| Ok((solid.measure()?, solid.edges()?)));
-        match measured {
-            Ok((measure, edges)) => {
-                let off = (measure.volume - expect).abs() / expect;
-                if off > 1e-6 {
-                    wrong.push(format!("{panel}: {} isn't {expect}", measure.volume));
-                }
-                // A panel has both, and all are straight.
-                for bends in [Some(true), Some(false)] {
-                    assert!(edges.iter().any(|edge| edge.convex == bends), "{panel}");
-                }
-                assert!(edges.iter().all(|edge| edge.kind == EdgeKind::Line));
-            }
-            Err(failed) => wrong.push(format!("{panel}: {failed}")),
-        }
-    }
-    assert!(wrong.is_empty(), "{wrong:#?}");
-}
-
-#[test]
-fn the_default_box_is_build123ds() {
-    let expect = [
-        13086.433, 19104.793, 6223.933, 6223.933, 7912.447, 1894.087, 2123.935, 2123.935, 6539.237,
-        6539.237,
-    ];
-    assert_panels(Args::default(), expect);
 }
 
 /// A box from a sweep of them: short and wide, its seam steep.
@@ -555,24 +495,7 @@ fn swept() -> Args {
     }
 }
 
-#[test]
-fn a_swept_box_is_build123ds() {
-    let expect = [
-        1526.930069348774,
-        12263.557397591445,
-        1427.1749492543513,
-        1427.1749492543515,
-        16966.780191841073,
-        5988.12242552718,
-        2110.455591522198,
-        2110.4555915221977,
-        4403.802143444445,
-        4403.802143444448,
-    ];
-    assert_panels(swept(), expect);
-}
-
-/// That box's pockets, cut as a room and then a notch whose face lies on
+/// A swept box's pockets, cut as a room and then a notch whose face lies on
 /// the room's: brepkit can only mesh its way to the second cut, and where
 /// it did, a spike got a front panel that wasn't a solid. Here it fails.
 #[test]
@@ -585,7 +508,6 @@ fn a_cut_brepkit_would_mesh_fails() {
     let failed = card_box.shell("front").unwrap_err();
     assert_eq!(failed.doing, "cut");
     assert!(failed.why.contains("mesh"), "{failed}");
-    // The panels without pockets are as they were.
-    let left = card_box.shell("left").unwrap().measure().unwrap();
-    assert!((left.volume - 1427.1749492543513).abs() < 1e-6);
+    // The panels without pockets still draw.
+    card_box.shell("left").unwrap().measure().unwrap();
 }

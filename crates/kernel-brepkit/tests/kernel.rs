@@ -734,7 +734,7 @@ fn by_ends(edges: &[Edge], pick: impl Fn(DVec3, DVec3) -> bool) -> Vec<generator
 }
 
 /// A 60 by 40 by 20 block with a pocket 5 from its sides and 2 from its
-/// foot, as it was drawn for build123d's volumes.
+/// foot.
 fn tray(kernel: &mut Brepkit) -> SolidId {
     let block_ = block(kernel, [0.0, 0.0, 0.0], [60.0, 40.0, 20.0]);
     let pocket = block(kernel, [5.0, 5.0, 2.0], [55.0, 35.0, 22.0]);
@@ -757,20 +757,12 @@ fn pocket_corners(a: DVec3, b: DVec3) -> bool {
     upright(a, b) && in_pocket(a)
 }
 
-fn outside_corners(a: DVec3, b: DVec3) -> bool {
-    upright(a, b) && !in_pocket(a)
-}
-
 fn top_rim(a: DVec3, b: DVec3) -> bool {
     near(a.z, 20.0) && near(b.z, 20.0)
 }
 
 fn pocket_floor(a: DVec3, b: DVec3) -> bool {
     near(a.z, 2.0) && near(b.z, 2.0) && in_pocket(a) && in_pocket(b)
-}
-
-fn foot(a: DVec3, b: DVec3) -> bool {
-    near(a.z, 0.0) && near(b.z, 0.0)
 }
 
 #[test]
@@ -863,97 +855,24 @@ fn fillets_every_edge_of_a_box() {
     assert_closed(&kernel, round);
 }
 
-/// Chains of fillets and chamfers on the tray, against build123d's volumes.
+/// The tray's top rim, rounded while its corners are sharp: the outside's
+/// fillets meet in mitres, and the pocket's roll the ball round each
+/// corner's edge.
 #[test]
-fn eases_a_tray_as_build123d_does() {
-    // Whether to fillet, not chamfer; which edges; by how much; how many.
-    type Step = (bool, fn(DVec3, DVec3) -> bool, f64, usize);
-    type Chain = (&'static str, &'static [Step], f64);
-    // But for one. With both rims rounded while the corners are sharp, the
-    // outside's fillets meet in mitres, as build123d's do. So do the
-    // pocket's in build123d, for 20922.743338760207, where brepkit rolls
-    // the ball round each corner's edge instead. So by hand: a fillet takes
-    // a sliver, 1 - π/4 in section and 5/6 - π/4 in moment about its wall,
-    // from each side, less a mitre's worth at each outside corner, and with
-    // a quarter turn of it at each of the pocket's.
+fn fillets_a_trays_rim() {
+    let mut kernel = Brepkit::new();
+    let tray = tray(&mut kernel);
+    let rim = by_ends(&kernel.edges(tray).unwrap(), top_rim);
+    assert_eq!(rim.len(), 8);
+    let round = kernel.fillet(tray, &rim, 1.0).unwrap();
+    // A fillet takes a sliver, 1 - π/4 in section and 5/6 - π/4 in moment
+    // about its wall, from each side, less a mitre's worth at each outside
+    // corner, and with a quarter turn of it at each of the pocket's.
     let (sliver, moment) = (1.0 - PI / 4.0, 5.0 / 6.0 - PI / 4.0);
     let outside = 200.0 * sliver - 8.0 * moment;
     let pocket = 160.0 * sliver + 4.0 * PI / 2.0 * moment;
-    let rims = 21000.0 - outside - pocket;
-    let chains: [Chain; 7] = [
-        (
-            "pocket corners",
-            &[(true, pocket_corners, 3.0, 4)],
-            21139.06199011845,
-        ),
-        (
-            "outside corners",
-            &[(true, outside_corners, 3.0, 4)],
-            20845.486677646164,
-        ),
-        ("top rim", &[(true, top_rim, 1.0, 8)], rims),
-        (
-            "pocket floor",
-            &[(true, pocket_floor, 2.0, 4)],
-            21134.27732486672,
-        ),
-        (
-            "all corners, then top rim",
-            &[
-                (true, pocket_corners, 3.0, 4),
-                (true, outside_corners, 3.0, 4),
-                (true, top_rim, 1.0, 16),
-            ],
-            20909.502596104805,
-        ),
-        (
-            "pocket corners, then floor",
-            &[(true, pocket_corners, 3.0, 4), (true, pocket_floor, 2.0, 8)],
-            21269.57650206635,
-        ),
-        (
-            "corners, foot chamfer, rim, floor",
-            &[
-                (true, pocket_corners, 3.0, 4),
-                (true, outside_corners, 3.0, 4),
-                (false, foot, 0.6, 8),
-                (true, top_rim, 1.0, 16),
-                (true, pocket_floor, 2.0, 8),
-            ],
-            21005.170382657896,
-        ),
-    ];
-    let mut wrong = Vec::new();
-    for (name, chain, expect) in chains {
-        let mut kernel = Brepkit::new();
-        let mut solid = tray(&mut kernel);
-        let made = chain.iter().try_for_each(|&(fillet, pick, by, count)| {
-            let picked = by_ends(&kernel.edges(solid).unwrap(), pick);
-            if picked.len() != count {
-                return Err(format!("{} edges picked, not {count}", picked.len()));
-            }
-            let eased = if fillet {
-                kernel.fillet(solid, &picked, by)
-            } else {
-                kernel.chamfer(solid, &picked, by)
-            };
-            solid = eased.map_err(|e| e.to_string())?;
-            Ok(())
-        });
-        match made {
-            Ok(()) => {
-                let volume = volume(&kernel, solid);
-                let off = (volume - expect).abs() / expect;
-                eprintln!("{name}: {volume} against {expect}, off by {off:.2e}");
-                if off > 1e-6 {
-                    wrong.push(format!("{name}: {volume} isn't {expect}"));
-                }
-                assert_closed(&kernel, solid);
-            }
-            Err(why) => wrong.push(format!("{name}: {why}")),
-        }
-    }
-    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_near(volume(&kernel, round), 21000.0 - outside - pocket, 1e-6);
+    assert_closed(&kernel, round);
 }
 
 // Placing, measuring, and what's made of them

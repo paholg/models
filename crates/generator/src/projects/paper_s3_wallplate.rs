@@ -645,3 +645,31 @@ impl Typed for Project {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn design(params: Value) -> Result<Design, Invalid> {
+        crate::Project::design(&Project, &params, &Printer::u1())
+    }
+
+    #[test]
+    fn gangs_are_checked_and_a_covered_opening_is_said() {
+        for gangs in ["RR", "PP", "RPR", "PX"] {
+            let wrong = design(json!({ "gangs": gangs })).err().unwrap();
+            assert_eq!(wrong.field, "gangs", "{gangs}");
+        }
+        let plain = design(Value::Null).unwrap();
+        assert!(!plain.objects[0].description.contains("WARNING"));
+        // On the right, the frame reaches left, over the rocker's opening.
+        let covered = design(json!({"gangs": "RP"})).unwrap();
+        let said = &covered.objects[0].description;
+        assert!(
+            said.contains("115.90 x 139.5 mm") && said.ends_with("opening by 31.06 mm"),
+            "{said}"
+        );
+    }
+}

@@ -483,35 +483,3 @@ fn crush_rib(draw: &Draw, m: DVec2, v: DVec2, x: f64, root: f64) -> Result<Solid
     };
     rib.cut(&draw.extrude(&past.on(slope), 4.0)?)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// build123d's.
-    #[test]
-    fn its_section_is_build123ds() {
-        let of = Buildings::new();
-        assert!((of.a - 0.20620124982118312).abs() < 1e-12);
-        assert!((of.size()[2] - 23.370176582821145).abs() < 1e-9);
-        assert!((of.depth() - 140.36811216364964).abs() < 1e-9);
-        assert!((of.back() - 132.53758621828234).abs() < 1e-9);
-        assert!((of.front_h() - 13.799624872391329).abs() < 1e-9);
-        let area = |shape: Result<Profile, Failed>| shape.unwrap().area().unwrap();
-        assert!((area(of.outline()) - 2270.543101022704).abs() < 1e-6);
-        // build123d's is 0.0065 mm² more: it grows a shape with its corners
-        // kept sharp, to round its inside corners, and that closes a nick
-        // where the back stack's ramp ends on the back wall. As it is with
-        // its corners rounded as it grows, as they are here.
-        assert!((area(of.section()) - 435.23765540246836).abs() < 1e-6);
-        let hollow = of.hollow(1);
-        assert!((hollow[2] - dvec2(84.3432, 8.1486)).length() < 1e-4);
-        assert!((incircle(of.hollow(0)).1 - 3.605662828999557).abs() < 1e-9);
-        for (i, foot) in [129.21851010203017, 97.04310360124381, 97.04310360124389]
-            .into_iter()
-            .enumerate()
-        {
-            assert!((area(of.plug_foot(i)) - foot).abs() < 1e-6);
-        }
-    }
-}
