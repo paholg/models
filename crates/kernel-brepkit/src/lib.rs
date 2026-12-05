@@ -45,6 +45,8 @@ pub struct Brepkit {
     topo: Topology,
     /// By their ids.
     solids: Vec<Kept>,
+    /// Whether a mesh's answer will do: see [`Brepkit::rough`].
+    rough: bool,
 }
 
 /// A solid, twice. A boolean leaves the faces it cuts in pieces, and
@@ -67,19 +69,31 @@ fn failed(doing: &'static str, why: impl Display) -> Failed {
     }
 }
 
-/// Never the mesh's answer, which brepkit then fails instead of making; and
-/// no faces merged, which is for [`Kept::whole`].
-fn exact() -> BooleanOptions {
-    BooleanOptions {
-        mesh_fallback: false,
-        unify_faces: false,
-        ..BooleanOptions::default()
-    }
-}
-
 impl Brepkit {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// One whose booleans take a mesh's answer where brepkit has no other,
+    /// as it hasn't for two solids with most of their faces in each
+    /// other's: a piece before and after a change. For what's only looked
+    /// at, never printed: what such a boolean makes is in flat facets.
+    pub fn rough() -> Self {
+        Self {
+            rough: true,
+            ..Self::default()
+        }
+    }
+
+    /// Never the mesh's answer, which brepkit then fails instead of making,
+    /// unless this is [`Brepkit::rough`]; and no faces merged, which is for
+    /// [`Kept::whole`].
+    fn exact(&self) -> BooleanOptions {
+        BooleanOptions {
+            mesh_fallback: self.rough,
+            unify_faces: false,
+            ..BooleanOptions::default()
+        }
     }
 
     fn kept(&self, doing: &'static str, id: SolidId) -> Result<Kept, Failed> {
@@ -148,11 +162,14 @@ impl Brepkit {
     ) -> Result<Made, Failed> {
         let before = mesh_fallback_count();
         let made = make(&mut self.topo);
-        if mesh_fallback_count() != before {
+        if mesh_fallback_count() != before && !self.rough {
             let why = "brepkit fell back to a mesh boolean, which isn't exact";
             return Err(failed(doing, why));
         }
-        made.map_err(|e| failed(doing, e))
+        made.map_err(|e| match e {
+            OperationsError::EmptyResult { .. } => failed(doing, generator::NOTHING),
+            e => failed(doing, e),
+        })
     }
 
     /// An edge's id in brepkit, if it's one of this solid's.
@@ -423,8 +440,9 @@ impl Kernel for Brepkit {
         // mesh booleans, so it would make one before it's refused here.
         // Only the last is checked for a solid: each took half as long again.
         let fused = rest.iter().try_fold(*first, |fused, &next| {
+            let exact = self.exact();
             self.exactly(doing, |topo| {
-                boolean_with_options(topo, BooleanOp::Fuse, fused, next, exact())
+                boolean_with_options(topo, BooleanOp::Fuse, fused, next, exact)
             })
         })?;
         self.keep_cut(doing, fused)
@@ -434,14 +452,15 @@ impl Kernel for Brepkit {
         let doing = "cut";
         let solid = self.kept(doing, solid)?.cut;
         let tools = self.cuts(doing, tools)?;
+        let exact = self.exact();
         let cut = match tools[..] {
             [] => return Err(failed(doing, "nothing to cut with")),
             [tool] => self.exactly(doing, |topo| {
-                boolean_with_options(topo, BooleanOp::Cut, solid, tool, exact())
+                boolean_with_options(topo, BooleanOp::Cut, solid, tool, exact)
             }),
             // All at once: 900 holes in a quarter of a second, against 50
             // one at a time.
-            _ => self.exactly(doing, |topo| compound_cut(topo, solid, &tools, exact())),
+            _ => self.exactly(doing, |topo| compound_cut(topo, solid, &tools, exact)),
         }?;
         self.keep_cut(doing, cut)
     }
@@ -449,8 +468,9 @@ impl Kernel for Brepkit {
     fn common(&mut self, a: SolidId, b: SolidId) -> Result<SolidId, Failed> {
         let doing = "common";
         let (a, b) = (self.kept(doing, a)?.cut, self.kept(doing, b)?.cut);
+        let exact = self.exact();
         let common = self.exactly(doing, |topo| {
-            boolean_with_options(topo, BooleanOp::Intersect, a, b, exact())
+            boolean_with_options(topo, BooleanOp::Intersect, a, b, exact)
         })?;
         self.keep_cut(doing, common)
     }

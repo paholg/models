@@ -679,7 +679,9 @@ impl Diff {
             }
         }
         eprintln!("Comparing...");
-        let diffs = diff(&compared, &|| Draw::new(Brepkit::new()))?;
+        // Roughly: a piece and itself changed are more than brepkit cuts
+        // from each other exactly.
+        let diffs = diff(&compared, &|| Draw::new(Brepkit::rough()))?;
         if let Some(bytes) = &diffs.step {
             std::fs::write(&step, bytes).with_context(|| format!("writing {}", step.display()))?;
         }

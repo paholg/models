@@ -13,9 +13,12 @@ const LABEL: f64 = 12.0;
 /// A solid thinner than this on average, in mm, is no change: the film a
 /// boolean of two near-equal shapes can leave.
 const FILM: f64 = 1e-3;
-/// How far, in mm³, added, removed and common may be from adding up to the
-/// two shapes before the booleans are taken to have gone wrong.
-const SLACK: f64 = 0.05;
+/// How far added, removed and common may be from adding up to the two
+/// shapes, as a part of each, before the booleans are taken to have gone
+/// wrong. A kernel may cut near-equal shapes by their meshes, and what's
+/// round is then in facets: a tray of round pockets, cut so from itself with
+/// two of them swapped, came to 0.02% more.
+const SLACK: f64 = 1e-3;
 /// How near two measures of one thing are.
 const SAME: f64 = 1e-7;
 
@@ -119,7 +122,14 @@ fn compare(
         if added.is_none() && removed.is_none() {
             return Ok(Vec::new());
         }
-        let common = match b.common(&a) {
+        // What stays is the new less what's added: a cut of a few faces,
+        // where what the two have in common is of all their faces in each
+        // other, which a kernel may only do by their meshes, in facets.
+        let stays = match &added {
+            Some(added) => b.cut(added),
+            None => Ok(b.clone()),
+        };
+        let common = match stays.or_else(|_| b.common(&a)) {
             Ok(common) => Some(common),
             Err(failed) if failed.left_nothing() => None,
             Err(failed) => return Err(failed),
@@ -127,7 +137,7 @@ fn compare(
         let stays = volume(&common)?;
         let sums = [stays + volume(&added)?, stays + volume(&removed)?];
         let whole = [b.measure()?.volume, a.measure()?.volume];
-        if (sums[0] - whole[0]).abs() > SLACK || (sums[1] - whole[1]).abs() > SLACK {
+        if (0..2).any(|i| (sums[i] - whole[i]).abs() > SLACK * whole[i]) {
             return Err(Failed {
                 doing: "diff",
                 why: format!(
