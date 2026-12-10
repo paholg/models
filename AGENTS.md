@@ -3,92 +3,137 @@ with brepkit and sliced in OrcaSlicer.
 
 ## Layout
 
-* `crates/generator`: the projects, and all that draws, lays out and audits
-  them. It knows no kernel and no printer: `Kernel` and `Printer` are handed
-  to it. To run in a browser, in time.
-  * `src/projects/`: projects, one per print, each in `PROJECTS` in `lib.rs`.
+* `crates/generator`: the projects, and the code that draws them, lays them
+  out on plates and audits them. It does not depend on a CAD kernel or a
+  printer: callers pass it a `Kernel` and a `Printer`. The goal is for it to
+  run in a browser eventually.
+  * `src/projects/`: one project per print. Each project is registered in
+    `PROJECTS` in `lib.rs`.
   * `src/designs/`: designs shared between projects.
-* `crates/kernel-brepkit`: brepkit as a `Kernel`. The only AGPL dependency.
-* `crates/cli`: `models`, the command line, with the printer here.
-* `<scope>/<thing>/`: what a project includes (SVGs, JSON), and its README.
-* `python/`: `slice.py`, `spools.py`, and the G-code scripts' library.
+* `crates/kernel-brepkit`: implements `Kernel` with brepkit. It is the only
+  AGPL dependency.
+* `crates/cli`: the `models` command line. The `Printer` is defined here.
+* `<scope>/<thing>/`: the files a project includes (SVGs, JSON), and its
+  README.
+* `python/`: `slice.py`, `spools.py`, and the library the G-code scripts use.
 * `gcode/`: scripts that write G-code to `tmp/`.
-* `f` (`nix/f.sh`): TUI to generate, preview and upload. Never starts prints.
-* `TODO.md`: next steps per project.
+* `f` (`nix/f.sh`): a TUI to generate, preview and upload. It never starts
+  prints.
+* `TODO.md`: next steps for each project.
 * Scratch output goes in `tmp/`.
 
 ## Projects
 
-A project is a type that is `Typed` (`crates/generator/src/project.rs`): a
-name, a description, parameters of a type of its own, and a `design` that
-turns those into a `Design` without drawing anything. Parameters are checked
-there, and one that can't be is an `Invalid` naming it. A design is the
-objects to print and views to only look at, each a closure that draws it and
-a description. What can't be set from here, like a filament's cooling, goes
-in an object's or the design's `tuning`, which `f` shows over its keys. An
-object is one or more `Piece`s, each with its own name, color and slicer
-settings, which become its parts in Orca.
+A project is a type that implements `Typed`
+(`crates/generator/src/project.rs`). It has a name, a description, its own
+parameter type, and a `design` function that turns parameters into a `Design`
+without drawing anything. `design` also validates the parameters, and returns
+an `Invalid` that names the bad parameter when one fails.
 
-Each piece has its own color, and two positions from where it's drawn: `at`,
-where it sits when assembled, and `place`, where it's printed. Both are moves
-and turns, never mirrors: a mirrored part is a piece of its own. A `View`
-draws nothing of an object's: it takes the pieces of the objects it `uses`,
-where they sit, and arranges them, adding whatever isn't printed, like bought
-hardware. A project's views are its assemblies; one with several objects
-lists `plates` to lay them out for printing.
+A `Design` holds objects, which are printed, and views, which are only looked
+at. Each has a description and a closure that draws it. Settings that can't
+be made from code, like a filament's cooling, go in the `tuning` list of an
+object or of the design. `f` shows that list as things to set by hand before
+printing.
 
-Give pieces a `parent`, to group them in a CAD program.
+An object is made of one or more `Piece`s. Each piece has its own name, color
+and slicer settings, and becomes one part of the object in Orca. A piece also
+has two positions, both relative to where it is drawn: `at` is where it sits
+in the assembly, and `place` is where it sits on the print bed. Both
+positions can move and rotate the piece but never mirror it, so a mirrored
+part has to be a separate piece. Give each piece a `parent`, so that CAD
+programs can group the pieces.
 
-Each object is drawn on a thread and in a kernel of its own, with the design
-asked for again there: keep `design` fast, and make every solid an object
-uses with the `Draw` it's given.
+A `View` does not draw any printed geometry itself. It takes the pieces of
+the objects listed in its `uses`, at their `at` positions, arranges them, and
+adds anything that isn't printed, like bought hardware. Views are how a
+project shows its assemblies. A project with several objects lists `plates`
+to lay the objects out for printing.
 
-`just generate PROJECT` writes the project's Orca projects to `gen/PROJECT/`,
-and a STEP file of each object and view. **Run it after each set of changes
-to a project.** `just generate PROJECT NAME...` writes just the objects and
-views named, and leaves the rest, the plates too, as it was: a view named
-takes the objects it uses. `just models list` has the projects' names, and
-`just models design PROJECT` what one makes; every command takes
-`--output json`, and `--help`.
+Each object is drawn on its own thread, with its own kernel, and `design` is
+called again on that thread. So keep `design` fast, and create every solid an
+object uses through the `Draw` that its closure receives.
 
-`just audit PROJECT [OBJECT]` lists an object's spots: edges left sharp, and
-slivers where cuts meet; it fails if there are any. Run it with generating,
-on what you changed. And `just shots PROJECT OBJECT audit` draws each close
-up, to `tmp/shots/PROJECT/`, as `just shots PROJECT OBJECT [X,Y,Z]` does the
-whole object or view, or any spot. **Look at a spot's pictures before calling
-it fixed, or deliberate.** What an object leaves sharp on purpose, it lists as
-its `skip_audit`: see `crates/generator/src/audit.rs`.
-`just models generate PROJECT --want fits,printing` lists how a view's pieces
-fit each other, gaps and overlaps, and how each piece prints: what's on the
-bed, and what overhangs.
+### Commands
 
-`just view PROJECT OBJECT` opens an object or view in FreeCAD, its pieces
-named, colored and grouped, and `just diff [COMMIT] [PROJECT...]` shows there
-what the changes since a commit (HEAD by default) do to each piece. It builds
-that commit's command line to draw what was, so the commit must be one that
-has `diff`. Pieces brepkit can't cut from each other are shown whole, old
-beside new.
+* `just generate PROJECT` writes the project's Orca projects to
+  `gen/PROJECT/`, along with a STEP file of each object and view. **Run it
+  after each set of changes to a project.**
+* `just generate PROJECT NAME...` writes only the named objects and views,
+  and leaves everything else, including the plates, unchanged. Naming a view
+  also writes the objects it uses.
+* `just models list` prints the project names, and `just models design
+  PROJECT` prints the objects and views a project makes. Every `models`
+  command takes `--output json` and `--help`.
+* `just audit PROJECT [OBJECT]` lists an object's problem spots: edges left
+  sharp, and slivers where cuts meet. It fails if it finds any. Run it on
+  whatever you changed, whenever you generate.
+* `just shots PROJECT OBJECT audit` draws a close-up of each spot the audit
+  found, to `tmp/shots/PROJECT/`. `just shots PROJECT OBJECT [X,Y,Z]` draws
+  the whole object or view, or a close-up of the point given. **Look at a
+  spot's pictures before calling it fixed or deliberate.** An object lists
+  the spots it leaves sharp on purpose in its `skip_audit`: see
+  `crates/generator/src/audit.rs`.
+* `just models generate PROJECT --want fits,printing` reports how the pieces
+  of each view fit each other (gaps and overlaps), and how each piece prints
+  (what touches the bed, and what overhangs).
+* `just view PROJECT OBJECT` opens an object or view in FreeCAD, with its
+  pieces named, colored and grouped.
+* `just diff [COMMIT] [PROJECT...]` opens FreeCAD on what the changes since
+  a commit (HEAD by default) do to each piece. It builds the command line at
+  that commit to draw the old version, so the commit must already have the
+  `diff` command. Where brepkit can't cut the old piece from the new one, the
+  two are shown whole, side by side.
 
 ## Drawing
 
 * Draw in 2D and extrude, rather than cutting solids from solids.
-* Draw something with many cells, like a honeycomb, as one profile extruded
-  once.
-* Where several things are cut from one solid, fuse them and cut once.
-* brepkit refuses some cuts: faces that lie in each other, an edge that just
-  touches another. Draw what's cut a little past what it's cut from.
+* Draw something with many cells, like a honeycomb, as one profile, and
+  extrude it once.
+* Where several things are cut from one solid, fuse them first and cut once.
+* brepkit refuses some cuts: ones where a face of one solid lies in a face of
+  the other, or where an edge only touches another edge. Make the cutting
+  solid extend a little past the solid it cuts.
 
 ## OrcaSlicer
 
-* It's a sandboxed AppImage: look in `$ORCA_SOURCE`, not the binary.
-  Settings are in `src/libslic3r/PrintConfig.cpp`, bundled presets in
-  `resources/profiles/Snapmaker`; user presets in `~/.config/OrcaSlicer/user`.
-* `just slice gen/….3mf` slices to `tmp/slice/` to check settings in G-code.
+* OrcaSlicer is a sandboxed AppImage, so look things up in `$ORCA_SOURCE`,
+  not in the binary. Settings are defined in
+  `src/libslic3r/PrintConfig.cpp`, bundled presets are in
+  `resources/profiles/Snapmaker`, and user presets are in
+  `~/.config/OrcaSlicer/user`.
+* `just slice gen/….3mf` slices a project to `tmp/slice/`, so you can check
+  how its settings come out in the G-code.
 * `solid_infill_direction` is the angle of the first layer's lines on the
-  bed, counter-clockwise from +x: 0 runs along x, 90 along y.
+  bed, counter-clockwise from +x: 0 runs along x, and 90 runs along y.
 
 ## Design
 
-* Glue, bolts and mixed media are fine; when in doubt, ask.
+* Glue, bolts and mixed media are fine. When in doubt, ask.
 * Chamfer or fillet most edges. Glued parts get crush ribs and joints.
-* Only set slicer settings a part truly needs, with a comment saying why.
+* Only set a slicer setting when the part truly needs it, and add a comment
+  saying why.
+
+## Writing
+
+Comments, commit messages and docs are read by someone who has not seen the
+conversation or the diff. Write full sentences with a subject and a verb, and
+name the thing you mean instead of "it", "its" or "what was". Older commits
+and comments in this repo are terser than this, so don't use them as a model.
+
+A commit subject is `scope: Imperative verb + what changed`:
+
+* `orca: Prefix each plate's name with its project's name`
+* `feast-for-odin: Port the open trays to Rust`
+* `diff: Show only the changed region of a piece, where brepkit can cut it`
+
+The body says why the change was needed and what it does now, in plain
+sentences.
+
+A comment says why the code is the way it is, in a sentence that still makes
+sense to someone who reads only that file:
+
+* `// Orca names the G-code after the plate, so the plate's name includes the
+  project's name.`
+* `/// The gap between the tray wall and the tube, in mm. It is tight because
+  the tube must not rattle.`
