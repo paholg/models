@@ -19,8 +19,8 @@ use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum, ValueHint};
 use clap_complete::engine::{ArgValueCandidates, CompletionCandidate};
 use clap_complete::env::CompleteEnv;
 use generator::{
-    Compared, Draw, Error, Generated, Kept, Kind, Look, Outputs, PROJECTS, Printer, Progress,
-    Project, Request, Tuning, diff, generate, kept,
+    Compared, Draw, DynProject, Error, Generated, Kept, Kind, Look, Outputs, PROJECTS, Printer,
+    Progress, Request, Tuning, diff, generate, kept,
 };
 use glam::DVec3;
 use kernel_brepkit::Brepkit;
@@ -54,7 +54,7 @@ enum Command {
     Params {
         /// Its name: `list` has them.
         #[arg(value_parser = project, add = ArgValueCandidates::new(projects))]
-        project: &'static dyn Project,
+        project: &'static dyn DynProject,
     },
     /// List what a project makes of its parameters, its objects and views,
     /// and what it wants set by hand: without drawing any.
@@ -73,7 +73,7 @@ enum Command {
 struct Designed {
     /// Its name: `list` has them.
     #[arg(value_parser = project, add = ArgValueCandidates::new(projects))]
-    project: &'static dyn Project,
+    project: &'static dyn DynProject,
 
     /// The project's parameters, as JSON: what's left out is its default.
     #[arg(short, long, value_name = "JSON", value_parser = json)]
@@ -125,7 +125,7 @@ struct Generate {
 struct Diff {
     /// The projects to compare: all of them, if none.
     #[arg(value_parser = project, add = ArgValueCandidates::new(projects))]
-    projects: Vec<&'static dyn Project>,
+    projects: Vec<&'static dyn DynProject>,
 
     /// The commit to compare with.
     #[arg(short, long, default_value = "HEAD", value_name = "COMMIT")]
@@ -180,7 +180,7 @@ struct PrinterArgs {
     variants: u8,
 }
 
-fn project(name: &str) -> Result<&'static dyn Project, String> {
+fn project(name: &str) -> Result<&'static dyn DynProject, String> {
     PROJECTS
         .iter()
         .copied()
@@ -704,7 +704,7 @@ impl Diff {
     }
 
     /// And as this one does.
-    fn now(&self, project: &'static dyn Project) -> anyhow::Result<BTreeMap<String, Vec<Kept>>> {
+    fn now(&self, project: &'static dyn DynProject) -> anyhow::Result<BTreeMap<String, Vec<Kept>>> {
         let request = Request {
             project,
             params: Value::Null,

@@ -44,8 +44,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::{
-    Design, Draw, Failed, Invalid, Kind, Object, OrcaSettings, Piece, Placement, Printer, Skip,
-    SurfacePattern, Typed, View,
+    Design, Draw, Failed, Invalid, Kind, Object, OrcaSettings, Piece, Placement, Printer, Project,
+    Skip, SurfacePattern, View,
 };
 
 mod face;
@@ -133,9 +133,9 @@ fn pencil(draw: &Draw) -> Result<Piece, Failed> {
         .build())
 }
 
-pub struct Project;
+pub struct ClocktowerGhost;
 
-impl Typed for Project {
+impl Project for ClocktowerGhost {
     type Params = Params;
 
     fn name(&self) -> &'static str {

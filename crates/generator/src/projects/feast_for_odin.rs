@@ -42,8 +42,8 @@ use serde::Deserialize;
 use crate::designs::tray::CHAMFER_OUT;
 use crate::designs::tray::{block, carve, well};
 use crate::{
-    Design, Draw, Failed, Invalid, Kind, Object, OrcaSettings, Piece, Placement, Printer, Skip,
-    Solid, Typed, View, WallSequence,
+    Design, Draw, Failed, Invalid, Kind, Object, OrcaSettings, Piece, Placement, Printer, Project,
+    Skip, Solid, View, WallSequence,
 };
 
 mod bins;
@@ -745,9 +745,9 @@ fn assembly(
 type Pieces = fn(&Draw, &Params) -> Result<Vec<Piece>, Failed>;
 type Body = fn(&Draw) -> Result<Solid, Failed>;
 
-pub struct Project;
+pub struct FeastForOdin;
 
-impl Typed for Project {
+impl Project for FeastForOdin {
     type Params = Params;
 
     fn name(&self) -> &'static str {

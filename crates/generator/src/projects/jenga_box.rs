@@ -36,7 +36,7 @@ use serde::Deserialize;
 
 use crate::{
     Design, Draw, DrawFn, Failed, Invalid, Object, OrcaSettings, Piece, Placement, Plane, Printer,
-    Profile, Solid, Typed, View,
+    Profile, Project, Solid, View,
 };
 
 /// The joint test's clearances, and each coupon's length.
@@ -510,9 +510,9 @@ fn object(name: &str, description: &str, draw: Box<DrawFn>) -> Object {
     }
 }
 
-pub struct Project;
+pub struct JengaBox;
 
-impl Typed for Project {
+impl Project for JengaBox {
     type Params = Params;
 
     fn name(&self) -> &'static str {

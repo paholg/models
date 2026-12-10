@@ -12,8 +12,8 @@ use super::insert::{BUMP, FLOOR_T, H, Lay, MAIN_WELL, SIDE_X, TOKEN_T, WALL};
 use super::{Params, design};
 use crate::designs::tray::{Slot, pinch, rect, well};
 use crate::{
-    Design, Draw, Failed, Invalid, Outline, Piece, Plane, Printer, Profile, Region, Segment, Solid,
-    Typed,
+    Design, Draw, Failed, Invalid, Outline, Piece, Plane, Printer, Profile, Project, Region,
+    Segment, Solid,
 };
 
 /// A section across the box, standing along it at x: its x along the box
@@ -185,7 +185,7 @@ fn tiles(draw: &Draw) -> Result<Vec<Piece>, Failed> {
 /// The Crew: Mission Deep Sea, with the sonar tokens as its round ones.
 pub struct DeepSea;
 
-impl Typed for DeepSea {
+impl Project for DeepSea {
     type Params = Params;
 
     fn name(&self) -> &'static str {

@@ -28,7 +28,7 @@ impl Invalid {
 }
 
 /// A project, as front-ends hold it: one list holds them all.
-pub trait Project: Sync {
+pub trait DynProject: Sync {
     /// What it's asked for by: `set/box`.
     fn name(&self) -> &'static str;
 
@@ -46,8 +46,8 @@ pub trait Project: Sync {
 }
 
 /// A project, as it's written: with parameters of a type of its own. Each is
-/// a [`Project`] by that.
-pub trait Typed: Sync {
+/// a [`DynProject`] by that.
+pub trait Project: Sync {
     /// `#[serde(default, deny_unknown_fields)]`, so that a parameter left out
     /// is its default and one misspelt is an error. Their doc comments are
     /// what a front-end shows.
@@ -57,18 +57,18 @@ pub trait Typed: Sync {
 
     fn description(&self) -> &'static str;
 
-    /// See [`Project::design`]. What the parameters' own ranges can't say,
+    /// See [`DynProject::design`]. What the parameters' own ranges can't say,
     /// one not fitting another, is checked here.
     fn design(&self, params: &Self::Params, printer: &Printer) -> Result<Design, Invalid>;
 }
 
-impl<T: Typed> Project for T {
+impl<T: Project> DynProject for T {
     fn name(&self) -> &'static str {
-        Typed::name(self)
+        Project::name(self)
     }
 
     fn description(&self) -> &'static str {
-        Typed::description(self)
+        Project::description(self)
     }
 
     fn params(&self) -> Schema {
@@ -85,7 +85,7 @@ impl<T: Typed> Project for T {
                 why: e.inner().to_string(),
             })?
         };
-        Typed::design(self, &params, printer)
+        Project::design(self, &params, printer)
     }
 }
 
@@ -131,7 +131,7 @@ mod tests {
 
     struct Box;
 
-    impl Typed for Box {
+    impl Project for Box {
         type Params = Params;
 
         fn name(&self) -> &'static str {
@@ -164,7 +164,7 @@ mod tests {
 
     /// What the box made of these, as it said in its plates.
     fn made(params: Value) -> Result<String, Invalid> {
-        let project: &dyn Project = &Box;
+        let project: &dyn DynProject = &Box;
         Ok(project.design(&params, &printer())?.plates[0][0].clone())
     }
 
@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn the_schema_has_descriptions_defaults_and_ranges() {
-        let schema = serde_json::to_value(Project::params(&Box)).unwrap();
+        let schema = serde_json::to_value(DynProject::params(&Box)).unwrap();
         let stack = &schema["properties"]["stack"];
         assert_eq!(stack["description"], "The cards' thickness, together.");
         assert_eq!(stack["default"], 40.0);

@@ -22,7 +22,7 @@ use serde::Deserialize;
 
 use crate::{
     Design, Draw, Edge, Failed, Invalid, Object, OrcaSettings, Outline, Piece, Plane, Printer,
-    Profile, Region, Segment, Skip, Solid, Typed, View,
+    Profile, Project, Region, Segment, Skip, Solid, View,
 };
 
 // The seam's keys
@@ -530,9 +530,9 @@ impl Tray {
     }
 }
 
-pub struct Project;
+pub struct EspressoTray;
 
-impl Typed for Project {
+impl Project for EspressoTray {
     type Params = Params;
 
     fn name(&self) -> &'static str {

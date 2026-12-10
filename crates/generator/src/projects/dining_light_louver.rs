@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 use crate::{
     Design, Draw, Failed, Invalid, Object, OrcaSettings, Outline, Piece, Plane, Printer, Profile,
-    Region, Segment, Solid, Typed,
+    Project, Region, Segment, Solid,
 };
 
 /// The light, and the louver in it, in millimeters.
@@ -254,9 +254,9 @@ impl Params {
     }
 }
 
-pub struct Project;
+pub struct DiningLightLouver;
 
-impl Typed for Project {
+impl Project for DiningLightLouver {
     type Params = Params;
 
     fn name(&self) -> &'static str {
@@ -353,7 +353,7 @@ mod tests {
             (json!({"screw": 20}), "screw"),
             (json!({"rail": 70}), "interior_width"),
         ] {
-            let wrong = crate::Project::design(&Project, &params, &Printer::u1());
+            let wrong = crate::DynProject::design(&DiningLightLouver, &params, &Printer::u1());
             let wrong = wrong.err().unwrap();
             assert!(format!("{wrong:?}").contains(field), "{wrong:?}");
         }

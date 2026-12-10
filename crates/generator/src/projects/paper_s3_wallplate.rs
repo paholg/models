@@ -25,7 +25,7 @@ use serde::Deserialize;
 
 use crate::{
     Design, Draw, Edge, Failed, Invalid, Object, OrcaSettings, Piece, Placement, Plane, Printer,
-    Profile, Solid, Typed, View,
+    Profile, Project, Solid, View,
 };
 
 // Wall devices
@@ -579,9 +579,9 @@ fn object(name: &str, description: String, draw: Box<crate::DrawFn>) -> Object {
     }
 }
 
-pub struct Project;
+pub struct PaperS3Wallplate;
 
-impl Typed for Project {
+impl Project for PaperS3Wallplate {
     type Params = Params;
 
     fn name(&self) -> &'static str {
@@ -653,7 +653,7 @@ mod tests {
     use super::*;
 
     fn design(params: Value) -> Result<Design, Invalid> {
-        crate::Project::design(&Project, &params, &Printer::u1())
+        crate::DynProject::design(&PaperS3Wallplate, &params, &Printer::u1())
     }
 
     #[test]

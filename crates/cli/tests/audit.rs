@@ -3,7 +3,7 @@
 
 use generator::{
     Design, Draw, Failed, Invalid, Kind, Object, OrcaSettings, Outputs, Piece, Placement, Printer,
-    Profile, Request, Skip, Solid, Typed, generate,
+    Profile, Project, Request, Skip, Solid, generate,
 };
 use glam::{DVec2, DVec3};
 use kernel_brepkit::Brepkit;
@@ -42,7 +42,7 @@ fn object(name: &str, skip: Vec<Skip>, draw: Box<generator::DrawFn>) -> Object {
 
 struct Blocks;
 
-impl Typed for Blocks {
+impl Project for Blocks {
     type Params = ();
 
     fn name(&self) -> &'static str {

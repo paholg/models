@@ -8,11 +8,11 @@
 use std::rc::Rc;
 
 use crate::designs::card_box::{BED_GAP, CardBox, to_print};
-use crate::{Design, Invalid, Printer, Typed};
+use crate::{Design, Invalid, Printer, Project};
 
-pub struct Project;
+pub struct CardBoxFits;
 
-impl Typed for Project {
+impl Project for CardBoxFits {
     type Params = CardBox;
 
     fn name(&self) -> &'static str {

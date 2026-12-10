@@ -18,7 +18,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::designs::card_box::{Art, CardBox, to_print};
-use crate::{Design, Invalid, Printer, Profile, SurfacePattern, Typed, View, svg};
+use crate::{Design, Invalid, Printer, Profile, Project, SurfacePattern, View, svg};
 
 // "Fox" by Caro Asercion, CC BY 3.0; its file has what was changed.
 const FOX: &str = include_str!("../../../../games/fox-in-the-forest/fox.svg");
@@ -88,9 +88,9 @@ fn sized(text: &str, width: Option<f64>, height: Option<f64>) -> Result<Profile,
     Ok(shape.moved(-(lo + hi) / 2.0).scaled(by))
 }
 
-pub struct Project;
+pub struct FoxInTheForestBox;
 
-impl Typed for Project {
+impl Project for FoxInTheForestBox {
     type Params = Params;
 
     fn name(&self) -> &'static str {

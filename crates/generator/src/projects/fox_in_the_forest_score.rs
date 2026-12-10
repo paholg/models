@@ -49,7 +49,7 @@ use serde::Deserialize;
 
 use crate::{
     Design, Draw, Edge, Failed, FontStyle, Invalid, Object, OrcaSettings, Outline, Piece,
-    Placement, Plane, Printer, Profile, Region, Segment, Solid, SurfacePattern, Typed, View,
+    Placement, Plane, Printer, Profile, Project, Region, Segment, Solid, SurfacePattern, View,
     WallGenerator, text,
 };
 
@@ -1081,9 +1081,9 @@ fn grid(k: usize, dx: f64, dy: f64) -> Placement {
     Placement::moved(dvec3((k % 2) as f64 * dx, (k / 2) as f64 * dy, 0.0))
 }
 
-pub struct Project;
+pub struct FoxInTheForestScore;
 
-impl Typed for Project {
+impl Project for FoxInTheForestScore {
     type Params = Params;
 
     fn name(&self) -> &'static str {

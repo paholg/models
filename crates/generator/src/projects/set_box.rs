@@ -20,7 +20,7 @@ use serde::Deserialize;
 
 use crate::designs::card_box::{Art, CardBox, to_print};
 use crate::{
-    Design, Failed, FontStyle, Invalid, Outline, Piece, Printer, Profile, Region, Segment, Typed,
+    Design, Failed, FontStyle, Invalid, Outline, Piece, Printer, Profile, Project, Region, Segment,
     View, svg, text,
 };
 
@@ -296,9 +296,9 @@ fn logo() -> Result<[Profile; 2], Failed> {
     Ok([all(purple)?, white])
 }
 
-pub struct Project;
+pub struct SetBox;
 
-impl Typed for Project {
+impl Project for SetBox {
     type Params = Params;
 
     fn name(&self) -> &'static str {

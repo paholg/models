@@ -7,12 +7,12 @@ use rayon::prelude::*;
 use serde_json::Value;
 
 use crate::slicer::{self, Laid};
-use crate::{Draw, Failed, Invalid, Kernel, Piece, Printer, Project, Solid, Spot, Tuning, View};
+use crate::{Draw, DynProject, Failed, Invalid, Kernel, Piece, Printer, Solid, Spot, Tuning, View};
 use crate::{Fit, Label, Look, Printed, audit, fits, pieces, shots, step};
 
 /// What to generate.
 pub struct Request<'a> {
-    pub project: &'a dyn Project,
+    pub project: &'a dyn DynProject,
     /// Its parameters, or null for every default.
     pub params: Value,
     pub printer: Printer,

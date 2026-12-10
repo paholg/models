@@ -41,7 +41,7 @@ pub use pieces::{Kept, kept};
 pub use place::{Placement, Plane};
 pub use printer::Printer;
 pub use profile::{Outline, Placed, Profile, Region, Segment};
-pub use project::{Invalid, Project, Typed};
+pub use project::{DynProject, Invalid, Project};
 pub use settings::{OrcaSettings, SurfacePattern, Tuning, WallGenerator, WallSequence};
 pub use shots::Look;
 pub use solid::{Draw, Solid};
@@ -50,23 +50,23 @@ pub use svg::{svg, svg_path};
 pub use text::{FontStyle, text, text_on_line};
 
 /// Every project there is, for a front-end to list and pick from.
-pub static PROJECTS: &[&dyn Project] = &[
-    &projects::card_box::Project,
-    &projects::card_box_fits::Project,
-    &projects::clocktower_ghost::Project,
-    &projects::dining_light_louver::Project,
-    &projects::espresso_tray::Project,
-    &projects::feast_for_odin::Project,
-    &projects::fox_in_the_forest_box::Project,
-    &projects::fox_in_the_forest_score::Project,
-    &projects::jenga_box::Project,
+pub static PROJECTS: &[&dyn DynProject] = &[
+    &projects::card_box::CardBox,
+    &projects::card_box_fits::CardBoxFits,
+    &projects::clocktower_ghost::ClocktowerGhost,
+    &projects::dining_light_louver::DiningLightLouver,
+    &projects::espresso_tray::EspressoTray,
+    &projects::feast_for_odin::FeastForOdin,
+    &projects::fox_in_the_forest_box::FoxInTheForestBox,
+    &projects::fox_in_the_forest_score::FoxInTheForestScore,
+    &projects::jenga_box::JengaBox,
     &projects::magic_octagon::Coins,
     &projects::magic_octagon::Thirds,
     &projects::magic_octagon::Gold,
-    &projects::magic_octagon_rotating::Project,
-    &projects::paper_s3_wallplate::Project,
-    &projects::party_sign::Project,
-    &projects::set_box::Project,
+    &projects::magic_octagon_rotating::MagicOctagonRotating,
+    &projects::paper_s3_wallplate::PaperS3Wallplate,
+    &projects::party_sign::PartySign,
+    &projects::set_box::SetBox,
     &projects::the_crew::DeepSea,
     &projects::the_crew::Journey,
 ];

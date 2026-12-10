@@ -1,6 +1,6 @@
 //! The Clocktower ghost, in brepkit.
 
-use generator::{Draw, Printer, Typed, projects::clocktower_ghost::Project};
+use generator::{Draw, Printer, Project, projects::clocktower_ghost::ClocktowerGhost};
 use glam::DVec3;
 use kernel_brepkit::Brepkit;
 
@@ -14,7 +14,9 @@ fn the_hardest_ghosts_draw() {
         nozzle: 0.4,
         variants: 8,
     };
-    let design = Project.design(&Default::default(), &printer).unwrap();
+    let design = ClocktowerGhost
+        .design(&Default::default(), &printer)
+        .unwrap();
     assert_eq!(design.plates[0].len(), 20);
     let draw = Draw::new(Brepkit::new());
     // Those brepkit is hardest to have cut: the spiral eyes, the smirk's

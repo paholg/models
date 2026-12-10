@@ -24,7 +24,7 @@ with brepkit and sliced in OrcaSlicer.
 
 ## Projects
 
-A project is a type that implements `Typed`
+A project is a type that implements `Project`
 (`crates/generator/src/project.rs`). It has a name, a description, its own
 parameter type, and a `design` function that turns parameters into a `Design`
 without drawing anything. `design` also validates the parameters, and returns

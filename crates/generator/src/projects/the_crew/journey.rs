@@ -24,7 +24,7 @@ use super::insert::{
 };
 use super::{Params, design};
 use crate::designs::tray::{rect, well, well_across};
-use crate::{Design, Draw, Failed, Invalid, Piece, Printer, Profile, Solid, Typed};
+use crate::{Design, Draw, Failed, Invalid, Piece, Printer, Profile, Project, Solid};
 
 /// The rectangular tokens, in their stack: across, along, thick, and how
 /// many.
@@ -192,7 +192,7 @@ fn loose(draw: &Draw) -> Result<Vec<Piece>, Failed> {
 /// tokens as its round ones.
 pub struct Journey;
 
-impl Typed for Journey {
+impl Project for Journey {
     type Params = Params;
 
     fn name(&self) -> &'static str {

@@ -19,7 +19,7 @@ use serde::Deserialize;
 
 use crate::{
     Design, Draw, Failed, FontStyle, Invalid, Object, OrcaSettings, Outline, Piece, Placement,
-    Plane, Printer, Profile, Region, Segment, Solid, Typed, View, svg, text_on_line,
+    Plane, Printer, Profile, Project, Region, Segment, Solid, View, svg, text_on_line,
 };
 
 // Panel
@@ -669,9 +669,9 @@ fn pieces(draw: &Draw, params: &Params) -> Result<Vec<Piece>, Failed> {
     ])
 }
 
-pub struct Project;
+pub struct PartySign;
 
-impl Typed for Project {
+impl Project for PartySign {
     type Params = Params;
 
     fn name(&self) -> &'static str {

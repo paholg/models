@@ -51,7 +51,7 @@ use crate::designs::coin::{
 };
 use crate::{
     Design, Draw, Failed, Invalid, Object, OrcaSettings, Piece, Placement, Plane, Printer, Profile,
-    Region, Skip, Solid, Typed, View,
+    Project, Region, Skip, Solid, View,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -678,9 +678,9 @@ impl Drawing<'_> {
 #[serde(deny_unknown_fields)]
 pub struct Params {}
 
-pub struct Project;
+pub struct MagicOctagonRotating;
 
-impl Typed for Project {
+impl Project for MagicOctagonRotating {
     type Params = Params;
 
     fn name(&self) -> &'static str {

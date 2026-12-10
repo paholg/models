@@ -3,13 +3,13 @@
 
 use std::rc::Rc;
 
-use crate::designs::card_box::{CardBox, to_print};
-use crate::{Design, Invalid, Printer, Typed, View};
+use crate::designs::card_box::{CardBox as Params, to_print};
+use crate::{Design, Invalid, Printer, Project, View};
 
-pub struct Project;
+pub struct CardBox;
 
-impl Typed for Project {
-    type Params = CardBox;
+impl Project for CardBox {
+    type Params = Params;
 
     fn name(&self) -> &'static str {
         "card-box"
@@ -20,7 +20,7 @@ impl Typed for Project {
          magnets"
     }
 
-    fn design(&self, params: &CardBox, _printer: &Printer) -> Result<Design, Invalid> {
+    fn design(&self, params: &Params, _printer: &Printer) -> Result<Design, Invalid> {
         params.check()?;
         let card_box = Rc::new(params.clone());
         let (panels, closed) = (card_box.clone(), card_box);
@@ -56,7 +56,7 @@ mod tests {
             (json!({"sleeve": [40, 92.5]}), "sleeve"),
             (json!({"magnets": {"cover": "thin"}}), "magnets.cover"),
         ] {
-            let wrong = crate::Project::design(&Project, &params, &Printer::u1());
+            let wrong = crate::DynProject::design(&CardBox, &params, &Printer::u1());
             assert_eq!(wrong.err().unwrap().field, field);
         }
     }

@@ -9,7 +9,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::designs::coin::{Coin, HALF_COLORS, Mark, Shape, design};
-use crate::{Design, Invalid, Printer, Typed};
+use crate::{Design, Invalid, Printer, Project};
 
 /// Nothing to set: the coins are as they are.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
@@ -21,7 +21,7 @@ pub struct Params {}
 /// octagon's vertices would be.
 pub struct Coins;
 
-impl Typed for Coins {
+impl Project for Coins {
     type Params = Params;
 
     fn name(&self) -> &'static str {
@@ -49,7 +49,7 @@ impl Typed for Coins {
 /// degrees, so that each arrow points at one.
 pub struct Thirds;
 
-impl Typed for Thirds {
+impl Project for Thirds {
     type Params = Params;
 
     fn name(&self) -> &'static str {
@@ -85,7 +85,7 @@ impl Typed for Thirds {
 /// one with nothing on it.
 pub struct Gold;
 
-impl Typed for Gold {
+impl Project for Gold {
     type Params = Params;
 
     fn name(&self) -> &'static str {
