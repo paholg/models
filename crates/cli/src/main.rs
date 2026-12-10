@@ -531,6 +531,79 @@ fn run(command: &mut std::process::Command) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Removes what cargo built of this repo's own crates from the target
+/// directory of the old command line, and leaves the dependencies. Cargo
+/// rebuilds a crate only when a source file is newer than the crate's last
+/// build, and the files of an old commit are older than a build of a newer
+/// one, so cargo would otherwise take the newer build for the old commit's.
+fn clean_own(manifest: &Path, target: &Path) -> anyhow::Result<()> {
+    let metadata = std::process::Command::new("cargo")
+        .args([
+            "metadata",
+            "--offline",
+            "--no-deps",
+            "--format-version",
+            "1",
+        ])
+        .arg("--manifest-path")
+        .arg(manifest)
+        .output()
+        .context("running cargo metadata")?;
+    ensure!(metadata.status.success(), "cargo metadata failed");
+    let metadata: Value = serde_json::from_slice(&metadata.stdout)?;
+    let mut clean = std::process::Command::new("cargo");
+    clean
+        .args([
+            "clean",
+            "--quiet",
+            "--offline",
+            "--release",
+            "--manifest-path",
+        ])
+        .arg(manifest)
+        .arg("--target-dir")
+        .arg(target);
+    for package in metadata["packages"].as_array().into_iter().flatten() {
+        if let Some(name) = package["name"].as_str() {
+            clean.args(["--package", name]);
+        }
+    }
+    run(&mut clean)
+}
+
+/// Starts the target directory of the old command line as a copy of the
+/// working tree's release build, so that the first build of an old commit
+/// compiles only this repo's own crates and not every dependency. Seeding is
+/// only a speedup, so a failure leaves no target directory and the old
+/// command line is built from nothing.
+fn seed(root: &Path, target: &Path, manifest: &Path) {
+    let from = root.join("target/release");
+    if !from.is_dir() {
+        return;
+    }
+    let seeded = (|| -> anyhow::Result<()> {
+        std::fs::create_dir_all(target)?;
+        // `-a` keeps the files' modification times: without them cargo
+        // rebuilds everything.
+        run(std::process::Command::new("cp")
+            .args(["-a", "--reflink=auto"])
+            .arg(&from)
+            .arg(target.join("release")))?;
+        // Cargo refuses to clean a directory that has no `CACHEDIR.TAG`.
+        std::fs::copy(
+            root.join("target/CACHEDIR.TAG"),
+            target.join("CACHEDIR.TAG"),
+        )?;
+        // The copy holds this repo's crates as the working tree has them,
+        // which are not the old command line's.
+        clean_own(manifest, target)
+    })();
+    if let Err(error) = seeded {
+        eprintln!("Could not copy {} to build on: {error:#}", from.display());
+        let _ = std::fs::remove_dir_all(target);
+    }
+}
+
 impl Diff {
     /// The repo's files as of the commit, in `old`, and its command line,
     /// built: which is returned.
@@ -559,6 +632,28 @@ impl Diff {
             self.against
         );
         let target = root.join("target/diff");
+        let manifest = old.join("Cargo.toml");
+        // The commit that the target directory was last built for is kept
+        // in a file beside the build, because cargo can't tell that the
+        // sources changed when they changed to an older commit.
+        let commit = std::process::Command::new("git")
+            .args([
+                "rev-parse",
+                "--verify",
+                &format!("{}^{{commit}}", self.against),
+            ])
+            .current_dir(root)
+            .output()
+            .context("running git")?
+            .stdout;
+        let built_for = target.join("commit");
+        if !target.exists() {
+            seed(root, &target, &manifest);
+        } else if std::fs::read(&built_for).ok().as_ref() != Some(&commit) {
+            clean_own(&manifest, &target)?;
+        }
+        std::fs::create_dir_all(&target)?;
+        std::fs::write(&built_for, &commit)?;
         eprintln!("Building the command line as of {}...", self.against);
         run(std::process::Command::new("cargo")
             .args(["build", "--release", "--package", "cli", "--manifest-path"])
