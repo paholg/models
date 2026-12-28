@@ -7,8 +7,7 @@
 //! two pockets, a row as deep as its deepest.
 //!
 //! To be made of wood in time, so it's a plain block: flat-floored pockets a
-//! router cuts, and rounded-over rims. The dosing tray's seat alone is curved:
-//! a flat for its foot, and a cove up and out from it.
+//! router cuts with a straight bit, and rounded-over rims.
 //!
 //! It's wider than the bed, so it's printed as two halves, split between the
 //! left column and the middle one, where no pocket is. The left half has
@@ -21,8 +20,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::{
-    Design, Draw, Edge, Failed, Invalid, Object, OrcaSettings, Outline, Piece, Plane, Printer,
-    Profile, Project, Region, Segment, Skip, Solid, View,
+    Design, Draw, Edge, Failed, Invalid, Object, OrcaSettings, Piece, Printer, Profile, Project,
+    Skip, Solid, View,
 };
 
 // The seam's keys
@@ -71,19 +70,21 @@ pub struct Square {
     /// Its corners' radius.
     pub corner: f64,
     pub depth: f64,
+    /// How wide the tool is above the pocket, across and front to back. The
+    /// pocket's cell is at least this big, so that a tool that stands over
+    /// its pocket's rim still keeps its distance from its neighbors.
+    pub body: [f64; 2],
 }
 
-/// A seat for a cup: a flat for its foot, and a cove up and out from it to
-/// the tray's top.
+/// A round pocket for the foot of a cup whose side leans out over the
+/// pocket's rim.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Seat {
-    /// The foot's diameter.
-    pub foot: f64,
+    /// How wide the cup is at the height of the tray's top, which is `depth`
+    /// above the bottom of the cup's foot.
+    pub diameter: f64,
     pub depth: f64,
-    /// The cove's radius: no less than the depth, and the more, the
-    /// shallower the cup's side it suits.
-    pub cove: f64,
     /// How wide the cup is over the seat, front to back: its cell is this
     /// deep, to keep it clear of what's in front of it.
     pub body: f64,
@@ -96,9 +97,9 @@ pub struct Params {
     /// Front left.
     pub scale: Square,
     /// Front middle.
-    pub portafilter_stand: Ring,
-    /// Front right.
     pub dosing_ring: Round,
+    /// Front right.
+    pub portafilter_stand: Ring,
     /// Back left.
     pub dosing_tray: Seat,
     /// Back middle.
@@ -111,13 +112,17 @@ pub struct Params {
     /// and the WDT stand.
     pub snug: f64,
     pub thickness: f64,
-    /// Between pockets.
+    /// The least distance between two tools or their pockets. The gap is
+    /// measured between cells, which include each tool's clearance, so the
+    /// distance holds even when two tools are pushed toward each other.
     pub gap: f64,
-    /// From the pockets to the tray's edge.
+    /// From the outermost cells to the tray's edge.
     pub border: f64,
     /// The radius of the tray's corners.
     pub corner: f64,
-    /// Of the top's edges: the tray's own, and each pocket's rim.
+    /// Of the top's edges: the tray's own, and each pocket's rim. The
+    /// scale's rim is rounded by at most half its pocket's depth, so that
+    /// a shallow pocket keeps an upright wall to hold the scale.
     pub roundover: f64,
     /// Room round the seam's keys in their sockets, a side.
     pub joint_clearance: f64,
@@ -132,7 +137,12 @@ impl Default for Params {
             scale: Square {
                 size: [101.0, 101.0],
                 corner: 12.0,
-                depth: 2.5,
+                depth: 1.0,
+                body: [105.0, 105.0],
+            },
+            dosing_ring: Round {
+                diameter: 75.3,
+                depth: 5.0,
             },
             // A tube: its wall alone is in the tray, which holds it inside
             // and out.
@@ -141,17 +151,12 @@ impl Default for Params {
                 wall: 10.4,
                 depth: 10.0,
             },
-            dosing_ring: Round {
-                diameter: 75.3,
-                depth: 5.0,
-            },
-            // A Loveramics dosing tray, the large one. By a photo of its
-            // side against a rule, it's about 9.5 mm wider a side 6 mm up
-            // from its foot: the cove is a little wider than that.
+            // A Loveramics dosing tray, the small one. By photos against a
+            // rule, its foot is about 42 mm across and 1.2 mm tall, and its
+            // side leans out from there, to about 44.5 mm across 2 mm up.
             dosing_tray: Seat {
-                foot: 44.0,
-                depth: 6.0,
-                cove: 12.0,
+                diameter: 44.5,
+                depth: 2.0,
                 // It sits sideways, its spout to one side.
                 body: 77.0,
             },
@@ -166,7 +171,7 @@ impl Default for Params {
             clearance: 0.75,
             snug: 0.2,
             thickness: 12.0,
-            gap: 8.0,
+            gap: 10.0,
             border: 10.0,
             corner: 8.0,
             roundover: 1.0,
@@ -192,13 +197,12 @@ enum Pocket {
         size: DVec2,
         corner: f64,
         depth: f64,
+        /// How big its cell is, if more than its mouth.
+        body: DVec2,
     },
     Seat {
         r: f64,
         depth: f64,
-        cove: f64,
-        /// Its rim's roundover.
-        round: f64,
         /// How deep its cell is, front to back, if more than its mouth.
         body: f64,
     },
@@ -214,29 +218,13 @@ impl Pocket {
         }
     }
 
-    /// How far a seat's side reaches out past its flat, at the top: its
-    /// cove, and the roundover that meets it.
-    fn flare(depth: f64, cove: f64, round: f64) -> f64 {
-        let both = cove + round;
-        (both * both - (both - depth).powi(2)).sqrt()
-    }
-
     /// Its cell: its mouth, at the tray's top, across and front to back,
     /// or what stands in it, if that's more.
     fn size(&self) -> DVec2 {
         match *self {
             Pocket::Round { r, .. } | Pocket::Ring { r, .. } => DVec2::splat(2.0 * r),
-            Pocket::Square { size, .. } => size,
-            Pocket::Seat {
-                r,
-                depth,
-                cove,
-                round,
-                body,
-            } => {
-                let mouth = 2.0 * (r + Self::flare(depth, cove, round));
-                dvec2(mouth, mouth.max(body))
-            }
+            Pocket::Square { size, body, .. } => size.max(body),
+            Pocket::Seat { r, body, .. } => dvec2(2.0 * r, body.max(2.0 * r)),
         }
     }
 
@@ -296,20 +284,19 @@ impl Tray {
                     size: DVec2::from(p.scale.size) + 2.0 * c,
                     corner: p.scale.corner + c,
                     depth: p.scale.depth,
+                    body: DVec2::from(p.scale.body) + 2.0 * c,
                 },
+                round(p.dosing_ring, c),
                 Pocket::Ring {
                     r: p.portafilter_stand.diameter / 2.0 + p.snug,
                     wide: p.portafilter_stand.wall + 2.0 * p.snug,
                     depth: p.portafilter_stand.depth,
                 },
-                round(p.dosing_ring, c),
             ],
             [
                 Pocket::Seat {
-                    r: p.dosing_tray.foot / 2.0 + c,
+                    r: p.dosing_tray.diameter / 2.0 + c,
                     depth: p.dosing_tray.depth,
-                    cove: p.dosing_tray.cove,
-                    round: p.roundover,
                     body: p.dosing_tray.body + 2.0 * c,
                 },
                 round(p.wdt_stand, p.snug),
@@ -431,6 +418,17 @@ impl Tray {
         }
     }
 
+    /// The roundover of the rim of the scale's pocket.
+    fn scale_roundover(&self) -> f64 {
+        self.p.roundover.min(self.p.scale.depth / 2.0)
+    }
+
+    /// Whether a point is on the rim of the scale's pocket.
+    fn on_scale_rim(&self, at: DVec3) -> bool {
+        let middle = dvec2(self.xs[0], self.ys[0]);
+        self.pockets[0][0].apart(middle, at.truncate()).abs() < 1e-3
+    }
+
     /// Whether a point is at the seam: on it, or on a key or its socket.
     /// Not merely near it, as a pocket's rim is.
     fn at_seam(&self, at: DVec3) -> bool {
@@ -445,65 +443,11 @@ impl Tray {
         let top = self.p.thickness;
         let floor = top - pocket.depth();
         let face = match pocket {
-            Pocket::Round { r, .. } => Profile::circle(at, r),
+            Pocket::Round { r, .. } | Pocket::Seat { r, .. } => Profile::circle(at, r),
             Pocket::Ring { r, wide, .. } => {
                 Profile::circle(at, r).difference(&Profile::circle(at, r - wide))?
             }
             Pocket::Square { size, corner, .. } => Profile::rounded_rectangle(at, size, corner),
-            Pocket::Seat {
-                r,
-                depth,
-                cove,
-                round,
-                ..
-            } => {
-                // Half of it, from its middle out, turned about its middle:
-                // the floor, the cove up from it, the roundover from that
-                // to the top, and straight up. Its rim is drawn round here,
-                // as brepkit won't round one where a cove meets the top.
-                let out = r + Pocket::flare(depth, cove, round);
-                let (cove_at, round_at) = (dvec2(r, floor + cove), dvec2(out, top - round));
-                let meet = cove_at + (round_at - cove_at) * cove / (cove + round);
-                let section = Outline {
-                    start: dvec2(0.0, floor),
-                    segments: vec![
-                        Segment::Line {
-                            to: dvec2(r, floor),
-                        },
-                        Segment::Arc {
-                            to: meet,
-                            center: cove_at,
-                            clockwise: false,
-                        },
-                        Segment::Arc {
-                            to: dvec2(out, top),
-                            center: round_at,
-                            clockwise: true,
-                        },
-                        Segment::Line {
-                            to: dvec2(out, top + 1.0),
-                        },
-                        Segment::Line {
-                            to: dvec2(0.0, top + 1.0),
-                        },
-                        Segment::Line {
-                            to: dvec2(0.0, floor),
-                        },
-                    ],
-                };
-                let upright = Plane {
-                    origin: at.extend(0.0),
-                    x: DVec3::X,
-                    y: DVec3::Z,
-                };
-                let section = Profile {
-                    regions: vec![Region {
-                        outline: section,
-                        holes: Vec::new(),
-                    }],
-                };
-                return draw.revolve(&section.on(upright), at.extend(0.0), DVec3::Z, 360.0);
-            }
         };
         draw.up(&face, floor, pocket.depth() + 1.0)
     }
@@ -518,15 +462,23 @@ impl Tray {
                 cuts.push(self.cut(draw, pocket, at)?);
             }
         }
-        // Not the seat's rim, which is round as it's cut.
         let rim = |edge: &Edge| level(edge, top) && edge.turn > 1.0 && !self.at_seam(edge.middle);
-        draw.up(&self.outline(half)?, 0.0, top)?
+        let tray = draw
+            .up(&self.outline(half)?, 0.0, top)?
             .cut_all(&cuts)?
             // First, as brepkit won't once the top's are rounded.
             .chamfer(FOOT_CHAMFER, |edge| {
                 level(edge, 0.0) && !self.at_seam(edge.middle)
             })?
-            .fillet(self.p.roundover, rim)
+            .fillet(self.p.roundover, |edge| {
+                rim(edge) && !self.on_scale_rim(edge.middle)
+            })?;
+        match half {
+            Half::Left => tray.fillet(self.scale_roundover(), |edge| {
+                rim(edge) && self.on_scale_rim(edge.middle)
+            }),
+            Half::Right => Ok(tray),
+        }
     }
 }
 
@@ -568,7 +520,8 @@ impl Project for EspressoTray {
             ("roundover", p.roundover),
             ("scale.size", p.scale.size[0].min(p.scale.size[1])),
             ("scale.corner", p.scale.corner),
-            ("dosing_tray.foot", p.dosing_tray.foot),
+            ("scale.depth", p.scale.depth),
+            ("dosing_tray.diameter", p.dosing_tray.diameter),
         ] {
             if value <= 0.0 {
                 return wrong(field, "it must be more than nothing");
@@ -576,12 +529,6 @@ impl Project for EspressoTray {
         }
         if 2.0 * p.scale.corner > p.scale.size[0].min(p.scale.size[1]) {
             return wrong("scale.corner", "its corners are rounder than it's wide");
-        }
-        if p.dosing_tray.cove < p.dosing_tray.depth {
-            return wrong(
-                "dosing_tray.cove",
-                "the cove's radius is less than the seat's depth",
-            );
         }
         let stand = p.portafilter_stand;
         if stand.diameter <= 0.0 {
@@ -617,7 +564,8 @@ impl Project for EspressoTray {
             ("tamper.depth", p.tamper.depth),
             ("wdt_stand.depth", p.wdt_stand.depth),
         ] {
-            if depth <= p.roundover {
+            // The scale's rim has a smaller roundover when its pocket is shallow.
+            if field != "scale.depth" && depth <= p.roundover {
                 return wrong(field, "it's no deeper than its rim's roundover");
             }
             if depth > p.thickness - 1.0 {
