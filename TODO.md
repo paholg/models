@@ -2,19 +2,7 @@
 
 ## Blood on the Clocktower
 
-- Print the travelers' roses, and try one on a pencil under a ghost
-
-## The Crew: Mission Deep Sea
-
-- Print the insert
-
-## The Crew: Journey to the Ends of the Earth
-
-- Print the insert
-
-## SET
-
-- Print
+- Print the travelers' roses
 
 ## Jenga
 
@@ -30,3 +18,7 @@
 ## Lattices (gcode/lattice)
 
 - Print strands (now as one raft)
+
+## Espresso tray
+
+- Measure the router bit and guide bushing, then print the template

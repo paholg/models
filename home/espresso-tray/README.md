@@ -1,41 +1,41 @@
 # Espresso tray
 
-A block with a pocket for each tool, two rows of three: `espresso-tray`.
-318.1 x 215.0 x 12 mm as it is. Printed for now, as two halves glued at a
-dovetailed seam, since it's wider than the bed; to be made of wood in time,
-in one piece, from `gen/espresso-tray/assembly.step`.
+A block with a pocket for each tool, 318.1 x 215 x 12 mm: `espresso-tray`.
+The printed tray is a prototype, in two halves glued at a dovetailed seam. The
+final one will be wood, in one piece, cut with a plunge router.
 
-| Where        | Tool              | Tool's size                 | Depth |
-| ------------ | ----------------- | --------------------------- | ----- |
-| Front left   | Scale's plate     | 101 x 101, corners about 12 | 1     |
-| Front middle | Dosing ring       | 75.3 across                 | 5     |
-| Front right  | Portafilter stand | 94.4 across, its wall 10.4  | 10    |
-| Back left    | Dosing tray       | About 44.5 across, 2 mm up  | 2     |
-| Back middle  | WDT stand         | 51.5 across                 | 7.5   |
-| Back right   | Tamper            | 58.4 across                 | 5     |
+| Where        | Tool                         | Tool's size                 | Depth |
+| ------------ | ---------------------------- | --------------------------- | ----- |
+| Front left   | Acaia Lunar scale            | 101 x 101 base plate        | 1     |
+| Front middle | Dosing ring                  | 75.3 across                 | 5     |
+| Front right  | Portafilter stand, a tube    | 94.4 across, its wall 10.4  | 10    |
+| Back left    | Small Loveramics dosing tray | 44.5 across, 2 mm up        | 2     |
+| Back middle  | WDT stand                    | 51.5 across                 | 7.5   |
+| Back right   | Tamper                       | 58.4 across                 | 5     |
 
-Each pocket is its tool's size and 0.75 mm more a side; but 0.2 mm for the
-portafilter stand and the WDT stand, which stay in but for cleaning.
+Each pocket is 0.75 mm bigger a side than its tool, or 0.2 mm for the two
+stands, which stay in. Tools and pockets are at least 10 mm apart.
 
-There is at least 10 mm between any two tools and between any two pockets,
-`gap`. The spacing counts the parts of the scale and the dosing tray that
-stand out past their pockets, `scale.body` and `dosing_tray.body`.
+## Routing the pockets in wood
 
-* The portafilter stand is a tube, and its pocket a groove for its wall:
-  the tray holds it inside and out.
+The template is a plate with an opening over each pocket, in two halves that
+dovetail together without glue. It needs:
 
-* The scale is an Acaia Lunar: 105 x 105 x 15 mm by Acaia's product sheet.
-  Its bottom 2 mm is a plate about 101 mm wide, by that sheet's drawing,
-  and the pocket holds the plate alone: the scale stands over its rim. The
-  scale's corners are no one arc, but about 14 mm in radius; the plate's
-  are taken as 2 mm less. The plate's size and corners are off a drawing:
-  to be checked against the scale, `scale.size` and `scale.corner`.
-* The dosing tray is Loveramics', the small one. By photos against a rule,
-  its foot is about 42 mm across and 1.2 mm tall, and its side leans out
-  from there, to about 44.5 mm across at 2 mm up. The pocket is shallow, so
-  that it holds the foot and the side clears its rim. The fit is to be
-  checked against the dosing tray, `dosing_tray.diameter` and
-  `dosing_tray.depth`.
-  It sits sideways, its spout to one side, and is about 77 mm wide front
-  to back over its seat, `dosing_tray.body`: its cell is that deep, which
-  keeps it 10 mm from the scale.
+* A plunge router with a 3/8" straight plunge bit, and a 5/8" guide bushing
+  that stands out less than 8 mm. For other sizes, change `template.bit`,
+  `template.bushing` and `template.thickness`, and print the template again.
+* A blank the size of the plate, 363.1 x 260 mm.
+* No. 8 flat-head wood screws, 5/8" long.
+
+1. Line the plate up with the blank's edges, and screw it down along the front
+   and back.
+2. For each pocket, rest the router on the plate, lower the bit to the wood,
+   and set the depth stop with the depth block. Run the bushing round the
+   opening's edge, then clear the middle, about 3 mm deeper with each pass.
+3. For the portafilter stand's groove, cut what the two arms leave open. Then
+   turn the right half over, left to right, and screw it down in the same holes
+   with its portafilter opening over the groove. Cut the rest.
+4. Take the plate off, cut 22.5 mm off each side of the blank, and round the
+   edges with sandpaper.
+
+Try it in scrap first.

@@ -8,7 +8,7 @@ use glam::DVec3;
 use kernel_brepkit::Brepkit;
 use serde_json::{Value, json};
 
-/// Each of the tray's objects' pieces, by object.
+/// The pieces of the tray's two halves, by object.
 fn pieces(params: Value) -> BTreeMap<String, Vec<Kept>> {
     let request = Request {
         project: *PROJECTS
@@ -22,7 +22,8 @@ fn pieces(params: Value) -> BTreeMap<String, Vec<Kept>> {
             nozzle: 0.4,
             variants: 8,
         },
-        only: None,
+        // Not the routing template, which changes with the pockets too.
+        only: Some(vec!["left".into(), "right".into()]),
         want: Outputs {
             pieces: true,
             ..Outputs::default()

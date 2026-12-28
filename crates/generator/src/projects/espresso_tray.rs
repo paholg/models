@@ -14,14 +14,27 @@
 //! dovetail keys, with crush ribs on their flanks, which press down into
 //! the right half's sockets, with glue. The seam's own edges are left
 //! square, to meet flush.
+//!
+//! The project also draws a template for routing the tray's pockets in wood,
+//! with a guide bushing round a straight bit. The template is a plate with an
+//! opening over each pocket. Each opening is wider than its pocket by the
+//! distance from the bushing's outside to the bit's edge. The plate is bigger
+//! than the tray all round, so its front and back edges are screwed to wood
+//! that is cut off afterward. The plate is wider than the bed, so it's printed
+//! as two halves with a dovetailed seam, as the tray is, but not glued.
+//!
+//! The portafilter stand's opening also guides the bushing round the inside
+//! of the groove, with a disc that two arms join to the plate. The arms cover
+//! part of the groove. They run diagonally, so turning the right half over
+//! puts them a quarter turn round, and the rest of the groove can be cut.
 
 use glam::{DVec2, DVec3, dvec2};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::{
-    Design, Draw, Edge, Failed, Invalid, Object, OrcaSettings, Piece, Printer, Profile, Project,
-    Skip, Solid, View,
+    Design, Draw, Edge, Failed, FontStyle, Invalid, Object, OrcaSettings, Piece, Placement, Plane,
+    Printer, Profile, Project, Skip, Solid, View, text,
 };
 
 // The seam's keys
@@ -42,6 +55,39 @@ const RIB_CRUSH: f64 = 0.1;
 const KEY_WALL: f64 = 2.0;
 /// The bottom's edges, lightly.
 const FOOT_CHAMFER: f64 = 0.5;
+
+// The routing template
+
+/// Why the template and the depth blocks aren't audited.
+const JIG: &str = "The routing template is a tool, so its finish doesn't matter";
+/// The screws that hold a plate down: a No. 8 wood screw's hole, its head, and
+/// how far the head sits below the plate's top.
+const SCREW_HOLE: f64 = 4.5;
+const SCREW_HEAD: f64 = 9.0;
+const SCREW_SUNK: f64 = 0.5;
+/// From the plate's front and back edges to its screws, and between screws.
+const SCREW_INSET: f64 = 10.0;
+const SCREW_PITCH: f64 = 50.0;
+/// The least width left between a screw's head and the tray.
+const SCREW_WALL: f64 = 5.0;
+/// The least width of the plate left between two openings, and from an opening
+/// to the seam. It can be thin because it lies flat on the wood.
+const PLATE_WALL: f64 = 2.5;
+/// From an opening to the middle of its label.
+const LABEL_GAP: f64 = 5.0;
+/// The width of the arms that hold the disc in the portafilter stand's opening.
+const ARM: f64 = 15.0;
+/// The radius of the corners where the arms meet the disc and the plate.
+const ARM_ROUND: f64 = 1.5;
+/// The labels of the openings and the depth blocks: their font, and the size
+/// and the depth of their letters. The letters are inlaid in a second color,
+/// flush with the top.
+const LABEL_FONT: &str = "TeX Gyre Heros";
+const LABEL_SIZE: f64 = 5.0;
+const LABEL_DEPTH: f64 = 0.6;
+/// A depth block's length and width, and the gap between blocks as drawn.
+const BLOCK_SIDE: f64 = 25.0;
+const BLOCK_GAP: f64 = 5.0;
 
 /// A round pocket, for a tool of this diameter.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
@@ -90,6 +136,48 @@ pub struct Seat {
     pub body: f64,
 }
 
+/// The template for routing the tray's pockets, and what it is used with.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Template {
+    /// The diameter of the straight bit.
+    pub bit: f64,
+    /// The outside diameter of the guide bushing.
+    pub bushing: f64,
+    /// The template's thickness. It must be more than the bushing stands out
+    /// from the router's base.
+    pub thickness: f64,
+    /// How far the plate reaches past the tray, all round.
+    pub margin: f64,
+    /// The color of the labels.
+    pub label_color: String,
+}
+
+impl Default for Template {
+    fn default() -> Self {
+        Self {
+            // 3/8 inch, the widest common bit that fits the portafilter
+            // stand's groove.
+            bit: 9.525,
+            // 5/8 inch.
+            bushing: 15.875,
+            // A short bushing, made for 1/4 inch templates, stands out about
+            // 5.6 mm.
+            thickness: 8.0,
+            // As much as the bed takes, for a plate 260 mm deep.
+            margin: 22.5,
+            label_color: "black".into(),
+        }
+    }
+}
+
+impl Template {
+    /// How far the bit's edge is inside the bushing's.
+    fn offset(&self) -> f64 {
+        (self.bushing - self.bit) / 2.0
+    }
+}
+
 /// The tools, and the tray round them, in millimeters.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -126,6 +214,8 @@ pub struct Params {
     pub roundover: f64,
     /// Room round the seam's keys in their sockets, a side.
     pub joint_clearance: f64,
+    /// For routing the tray in wood.
+    pub template: Template,
 }
 
 impl Default for Params {
@@ -176,6 +266,7 @@ impl Default for Params {
             corner: 8.0,
             roundover: 1.0,
             joint_clearance: 0.15,
+            template: Template::default(),
         }
     }
 }
@@ -215,6 +306,28 @@ impl Pocket {
             | Pocket::Ring { depth, .. }
             | Pocket::Square { depth, .. }
             | Pocket::Seat { depth, .. } => depth,
+        }
+    }
+
+    /// The template's opening for the pocket, centered on `at`: the pocket's
+    /// outside, grown by `offset`.
+    fn opening(&self, at: DVec2, offset: f64) -> Profile {
+        match *self {
+            Pocket::Round { r, .. } | Pocket::Seat { r, .. } | Pocket::Ring { r, .. } => {
+                Profile::circle(at, r + offset)
+            }
+            Pocket::Square { size, corner, .. } => {
+                Profile::rounded_rectangle(at, size + 2.0 * offset, corner + offset)
+            }
+        }
+    }
+
+    /// The diameter of the widest bit that can cut the pocket.
+    fn widest_bit(&self) -> f64 {
+        match *self {
+            Pocket::Round { r, .. } | Pocket::Seat { r, .. } => 2.0 * r,
+            Pocket::Ring { wide, .. } => wide,
+            Pocket::Square { corner, .. } => 2.0 * corner,
         }
     }
 
@@ -355,13 +468,9 @@ impl Tray {
 
     /// A key about `y`, from a little inside the left half: a dovetail, its
     /// far corners rounded.
-    fn key(&self, y: f64) -> Result<Profile, Failed> {
+    fn key(seam: f64, y: f64) -> Result<Profile, Failed> {
         let (neck, wide) = (KEY_NECK / 2.0, Self::key_wide() / 2.0);
-        let (root, seam, far) = (
-            self.seam - 2.0 * KEY_ROUND - 1.0,
-            self.seam,
-            self.seam + KEY_DEPTH,
-        );
+        let (root, seam, far) = (seam - 2.0 * KEY_ROUND - 1.0, seam, seam + KEY_DEPTH);
         Profile::polygon(&[
             dvec2(root, y - neck),
             dvec2(seam, y - neck),
@@ -400,7 +509,7 @@ impl Tray {
         let past = DVec2::splat(1.0);
         let mut keys = Profile::default();
         for y in self.keys() {
-            keys = keys.union(&self.key(y)?)?;
+            keys = keys.union(&Self::key(self.seam, y)?)?;
         }
         match half {
             Half::Left => {
@@ -450,6 +559,183 @@ impl Tray {
             Pocket::Square { size, corner, .. } => Profile::rounded_rectangle(at, size, corner),
         };
         draw.up(&face, floor, pocket.depth() + 1.0)
+    }
+
+    /// What a screw takes out of a plate: a hole, and a countersink for its
+    /// head in the top, and in the bottom too if `both`.
+    fn screw(draw: &Draw, at: DVec2, thickness: f64, both: bool) -> Result<Solid, Failed> {
+        let (hole, head) = (SCREW_HOLE / 2.0, SCREW_HEAD / 2.0);
+        let sunk = SCREW_SUNK + head - hole;
+        // Half of it, from its axis out, turned about the axis.
+        let mut half = vec![dvec2(0.0, -1.0)];
+        if both {
+            half.extend([
+                dvec2(head, -1.0),
+                dvec2(head, SCREW_SUNK),
+                dvec2(hole, sunk),
+            ]);
+        } else {
+            half.push(dvec2(hole, -1.0));
+        }
+        half.extend([
+            dvec2(hole, thickness - sunk),
+            dvec2(head, thickness - SCREW_SUNK),
+            dvec2(head, thickness + 1.0),
+            dvec2(0.0, thickness + 1.0),
+        ]);
+        let upright = Plane {
+            origin: at.extend(0.0),
+            x: DVec3::X,
+            y: DVec3::Z,
+        };
+        draw.revolve(
+            &Profile::polygon(&half).on(upright),
+            at.extend(0.0),
+            DVec3::Z,
+            360.0,
+        )
+    }
+
+    /// Where the template's halves meet: midway between the openings to either
+    /// side, which leaves the most of both halves.
+    fn template_seam(&self) -> f64 {
+        let offset = self.p.template.offset();
+        let edge = |column: usize, side: usize| {
+            [0, 1].map(|row| {
+                let at = dvec2(self.xs[column], 0.0);
+                self.pockets[row][column].opening(at, offset).bounds()[side].x
+            })
+        };
+        let ([a, b], [c, d]) = (edge(0, 1), edge(1, 0));
+        (a.max(b) + c.min(d)) / 2.0
+    }
+
+    /// A half of the template's plate, where it sits over the tray, and the
+    /// labels of its openings.
+    fn template_half(
+        &self,
+        draw: &Draw,
+        half: Half,
+        labels: &[[String; 3]; 2],
+    ) -> Result<[Solid; 2], Failed> {
+        let Template {
+            thickness, margin, ..
+        } = self.p.template;
+        let offset = self.p.template.offset();
+        let seam = self.template_seam();
+        let (lo, hi) = (DVec2::splat(-margin), self.size + margin);
+        let whole = Profile::rounded_rectangle(self.size / 2.0, hi - lo, 8.0);
+        // One key in the margin at either end of the seam, and one between the
+        // rows, where the openings leave them room.
+        let mut keys = Profile::default();
+        for y in [-margin / 2.0, self.keys()[1], self.size.y + margin / 2.0] {
+            keys = keys.union(&Self::key(seam, y)?)?;
+        }
+        let past = DVec2::ONE;
+        let (mut outline, columns) = match half {
+            Half::Left => (
+                whole
+                    .intersection(&rect(lo - past, dvec2(seam, hi.y + 1.0)))?
+                    .union(&keys)?,
+                0..1,
+            ),
+            Half::Right => (
+                whole
+                    .intersection(&rect(dvec2(seam, lo.y - 1.0), hi + past))?
+                    .difference(&keys.offset(self.p.joint_clearance)?)?,
+                1..3,
+            ),
+        };
+        let mut letters = Profile::default();
+        for column in columns {
+            for row in [0, 1] {
+                let at = dvec2(self.xs[column], self.ys[row]);
+                let pocket = self.pockets[row][column];
+                let mut opening = pocket.opening(at, offset);
+                // In front of the front row, and behind the back one.
+                let y = [
+                    opening.bounds()[0].y - LABEL_GAP,
+                    opening.bounds()[1].y + LABEL_GAP,
+                ][row];
+                let label = &labels[row][column];
+                let label = text(label, LABEL_SIZE, LABEL_FONT, FontStyle::Bold)
+                    .map_err(|why| Failed { doing: "text", why })?
+                    .moved(dvec2(at.x, y));
+                letters.regions.extend(label.regions);
+                if let Pocket::Ring { r, wide, .. } = pocket {
+                    let along = DVec2::ONE.normalize() * (r + offset + 1.0);
+                    let across = along.perp().normalize() * ARM / 2.0;
+                    let arms = Profile::polygon(&[
+                        at - along - across,
+                        at + along - across,
+                        at + along + across,
+                        at - along + across,
+                    ]);
+                    opening = opening
+                        .difference(&Profile::circle(at, r - wide - offset))?
+                        .difference(&arms)?
+                        // The corners are rounded, as brepkit's mesh of the
+                        // plate isn't closed if they're sharp. The bushing is
+                        // too big to reach into them either way.
+                        .offset(-ARM_ROUND)?
+                        .offset(ARM_ROUND)?;
+                }
+                outline = outline.difference(&opening)?;
+            }
+        }
+        // The screws are evenly spaced from the middle of the portafilter
+        // stand's groove, which the right half is turned over about, for them
+        // to meet the same holes in the wood either way up.
+        let mut screws = Vec::new();
+        let (from, to) = match half {
+            Half::Left => (lo.x, seam),
+            Half::Right => (seam, hi.x),
+        };
+        let middle = self.xs[2];
+        let first = ((from + SCREW_HEAD - middle) / SCREW_PITCH).ceil() as i32;
+        let last = ((to - SCREW_HEAD - middle) / SCREW_PITCH).floor() as i32;
+        for k in first..=last {
+            for y in [lo.y + SCREW_INSET, hi.y - SCREW_INSET] {
+                let at = dvec2(middle + f64::from(k) * SCREW_PITCH, y);
+                screws.push(Self::screw(draw, at, thickness, half == Half::Right)?);
+            }
+        }
+        let body = draw.up(&outline, 0.0, thickness)?.cut_all(&screws)?;
+        Self::inlaid(draw, &body, &letters, thickness)
+    }
+
+    /// `body`, less letters inlaid in its top at `z`, and the letters.
+    fn inlaid(draw: &Draw, body: &Solid, letters: &Profile, z: f64) -> Result<[Solid; 2], Failed> {
+        let floor = z - LABEL_DEPTH;
+        // The cut reaches past the top, as brepkit won't cut flush with it.
+        let hollow = draw.up(letters, floor, LABEL_DEPTH + 1.0)?;
+        Ok([body.cut(&hollow)?, draw.up(letters, floor, LABEL_DEPTH)?])
+    }
+
+    /// The pockets' depths, each once, the shallowest first.
+    fn depths(&self) -> Vec<f64> {
+        let mut depths: Vec<f64> = self.cells().map(|(pocket, _)| pocket.depth()).collect();
+        depths.sort_by(f64::total_cmp);
+        depths.dedup();
+        depths
+    }
+
+    /// A block as thick as a pocket is deep, the `i`th in a row of them, and
+    /// its label.
+    fn depth_block(draw: &Draw, i: usize, depth: f64) -> Result<[Solid; 2], Failed> {
+        let x = i as f64 * (BLOCK_SIDE + BLOCK_GAP);
+        let middle = dvec2(x, 0.0) + BLOCK_SIDE / 2.0;
+        let face = Profile::rounded_rectangle(middle, DVec2::splat(BLOCK_SIDE), 3.0);
+        let body = draw.up(&face, 0.0, depth)?;
+        let letters = text(
+            &format!("{depth} mm"),
+            LABEL_SIZE,
+            LABEL_FONT,
+            FontStyle::Bold,
+        )
+        .map_err(|why| Failed { doing: "text", why })?
+        .moved(middle);
+        Self::inlaid(draw, &body, &letters, depth)
     }
 
     /// A half: its outline drawn up, less its pockets, its top's edges
@@ -597,6 +883,65 @@ impl Project for EspressoTray {
                 }
             }
         }
+        let template = &p.template;
+        if template.bit <= 0.0 {
+            return wrong("template.bit", "it must be more than nothing");
+        }
+        if template.bushing <= template.bit {
+            return wrong("template.bushing", "the bit doesn't fit through it");
+        }
+        if template.thickness <= 2.0 * (SCREW_SUNK + (SCREW_HEAD - SCREW_HOLE) / 2.0) + 1.0 {
+            return wrong("template.thickness", "it's too thin for its screws' heads");
+        }
+        if template.margin < SCREW_INSET + SCREW_HEAD / 2.0 + SCREW_WALL {
+            return wrong(
+                "template.margin",
+                "it leaves no room for screws in front of the tray and behind it",
+            );
+        }
+        if tray.size.y + 2.0 * template.margin > printer.bed.x.min(printer.bed.y) {
+            return wrong("template.margin", "it makes the plate deeper than the bed");
+        }
+        let offset = template.offset();
+        for (pocket, _) in tray.cells() {
+            if template.bit > pocket.widest_bit() {
+                return wrong("template.bit", "it's too wide to cut one of the pockets");
+            }
+            // The bushing is kept off the groove for this far to either side of
+            // an arm's middle. That must be less than an eighth of a turn, for
+            // the two goes to cut all of the groove.
+            if let Pocket::Ring { r, wide, .. } = pocket
+                && (ARM + template.bushing) / 2.0
+                    >= (r - wide - offset) * std::f64::consts::FRAC_1_SQRT_2
+            {
+                return wrong(
+                    "template.bushing",
+                    "the arms cover too much of the portafilter stand's groove",
+                );
+            }
+        }
+        // The openings, each clear of the others and of the seam.
+        let seam = tray.template_seam();
+        let openings: Vec<_> = tray
+            .cells()
+            .map(|(pocket, at)| (at, pocket.opening(at, offset).bounds()))
+            .collect();
+        for (i, (at, [lo, hi])) in openings.iter().enumerate() {
+            let crowded = openings[..i]
+                .iter()
+                .any(|(_, [from, to])| (*lo - *to).max(*from - *hi).max_element() < PLATE_WALL);
+            let to_seam = if at.x < seam {
+                seam - hi.x
+            } else {
+                lo.x - seam
+            };
+            if crowded || to_seam < PLATE_WALL || lo.min_element() < 0.0 {
+                return wrong(
+                    "template.bushing",
+                    "the openings leave too little of the plate between them",
+                );
+            }
+        }
         let widths = [tray.seam + KEY_DEPTH, tray.size.x - tray.seam];
         for width in widths {
             if width.min(tray.size.y) > printer.bed.x.min(printer.bed.y)
@@ -632,6 +977,92 @@ impl Project for EspressoTray {
                 )],
             }
         };
+        // A piece of the template, as an object of its own.
+        type Drawn = Box<dyn Fn(&Draw) -> Result<Vec<Piece>, Failed>>;
+        let label_color = template.label_color.clone();
+        // What `Tray::labeled` drew, as the two parts of one thing.
+        let two_colors = move |name: &str, [body, label]: [Solid; 2]| {
+            let piece = |solid: Solid, name: String| {
+                Piece::builder().solid(solid).name(name).parent("template")
+            };
+            [
+                piece(body, name.into()).orca_object(name).build(),
+                piece(label, format!("{name} label"))
+                    .orca_object(name)
+                    .color(&label_color)
+                    .several(true)
+                    .build(),
+            ]
+        };
+        // By row, as the pockets are.
+        let tools = [
+            ["scale", "dosing ring", "portafilter stand"],
+            ["dosing tray", "WDT stand", "tamper"],
+        ];
+        let labels = [0, 1].map(|row| {
+            [0, 1, 2].map(|column| {
+                let depth = tray.pockets[row][column].depth();
+                format!("{} {depth} mm", tools[row][column])
+            })
+        });
+        let mut jigs = Vec::new();
+        for (name, half, description) in [
+            (
+                "template-left",
+                Half::Left,
+                "The routing template's left half, with the seam's keys",
+            ),
+            (
+                "template-right",
+                Half::Right,
+                "The routing template's right half, which is turned over for the groove",
+            ),
+        ] {
+            let (of, two_colors, labels) = (tray.clone(), two_colors.clone(), labels.clone());
+            let drawn: Drawn = Box::new(move |draw| {
+                let drawn = of.template_half(draw, half, &labels)?;
+                Ok(two_colors(name, drawn).into())
+            });
+            jigs.push(Object {
+                name: name.into(),
+                description: description.into(),
+                draw: drawn,
+                count: 1,
+                settings: OrcaSettings::default(),
+                tuning: Vec::new(),
+                skip_audit: vec![Skip::anywhere(JIG)],
+            });
+        }
+        let depths = tray.depths();
+        let blocks = Object {
+            name: "depth-blocks".into(),
+            description: format!(
+                "Blocks to set the router's depth stop by: {} mm",
+                depths
+                    .iter()
+                    .map(f64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            draw: Box::new(move |draw| {
+                let mut pieces = Vec::new();
+                for (i, depth) in depths.iter().enumerate() {
+                    let drawn = Tray::depth_block(draw, i, *depth)?;
+                    pieces.extend(two_colors(&format!("depth-block {depth} mm"), drawn));
+                }
+                Ok(pieces)
+            }),
+            count: 1,
+            settings: OrcaSettings::default(),
+            tuning: Vec::new(),
+            skip_audit: vec![Skip::anywhere(JIG)],
+        };
+        jigs.push(blocks);
+        let jig_names: Vec<String> = jigs.iter().map(|jig| jig.name.clone()).collect();
+        let template_on_tray = Placement::moved(p.thickness * DVec3::Z);
+        // In front of the template.
+        let blocks_at =
+            Placement::moved(DVec3::new(0.0, -template.margin - 15.0 - BLOCK_SIDE, 0.0));
         let whole = format!(
             "{:.1} x {:.1} x {:.1} mm",
             tray.size.x, tray.size.y, p.thickness
@@ -648,14 +1079,62 @@ impl Project for EspressoTray {
                     Half::Right,
                     "The other four tools' half, with the keys' sockets".into(),
                 ),
+            ]
+            .into_iter()
+            .chain(jigs)
+            .collect(),
+            views: vec![
+                View {
+                    name: "assembly".into(),
+                    description: format!("The halves glued: {whole}"),
+                    uses: vec!["left".into(), "right".into()],
+                    arrange: Box::new(|_, objects| {
+                        Ok(objects.values().flatten().cloned().collect())
+                    }),
+                },
+                View {
+                    name: "template".into(),
+                    description: "The routing template, over the tray".into(),
+                    uses: vec![
+                        "left".into(),
+                        "right".into(),
+                        "template-left".into(),
+                        "template-right".into(),
+                    ],
+                    arrange: Box::new(move |_, objects| {
+                        let mut shown = Vec::new();
+                        for (name, pieces) in objects {
+                            for piece in pieces {
+                                let mut piece = piece.clone();
+                                if name.starts_with("template") {
+                                    piece.at = template_on_tray;
+                                }
+                                shown.push(piece);
+                            }
+                        }
+                        Ok(shown)
+                    }),
+                },
+                View {
+                    name: "template-all".into(),
+                    description: "The routing template's halves and depth blocks".into(),
+                    uses: jig_names.clone(),
+                    arrange: Box::new(move |_, objects| {
+                        let mut shown = Vec::new();
+                        for (name, pieces) in objects {
+                            for piece in pieces {
+                                let mut piece = piece.clone();
+                                if name == "depth-blocks" {
+                                    piece.at = blocks_at;
+                                }
+                                shown.push(piece);
+                            }
+                        }
+                        Ok(shown)
+                    }),
+                },
             ],
-            views: vec![View {
-                name: "assembly".into(),
-                description: format!("The halves glued: {whole}"),
-                uses: vec!["left".into(), "right".into()],
-                arrange: Box::new(|_, objects| Ok(objects.values().flatten().cloned().collect())),
-            }],
-            plates: vec![vec!["left".into(), "right".into()]],
+            plates: vec![vec!["left".into(), "right".into()], jig_names],
             ..Design::default()
         })
     }
