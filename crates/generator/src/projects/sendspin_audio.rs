@@ -27,8 +27,9 @@
 //! lets a blade under the lid to pry it off again.
 //!
 //! The name is inlaid in the lid's top and in the base's underside, flush,
-//! in a second color. So is a label on the side wall, for the LED that shows
-//! whether the player's output is S/PDIF.
+//! in a second color. So is a label in the lid's top, for the LED that shows
+//! whether the player's output is S/PDIF, and an arrow in the USB wall, from
+//! the label down to that LED's hole.
 //!
 //! x runs across the case, along the wall with the left and right jacks,
 //! which is called the RCA wall here. The ESP32 and the S/PDIF jack are on
@@ -37,7 +38,7 @@
 //! table. The base prints as it stands and the lid prints top down, so the
 //! name is in the first layers of both.
 
-use std::{f64::consts::SQRT_2, rc::Rc};
+use std::rc::Rc;
 
 use glam::{DVec2, DVec3, dvec2, dvec3};
 use schemars::JsonSchema;
@@ -161,27 +162,25 @@ const RIB_LEAD: f64 = 0.5;
 /// How far a crush rib is from the corner of the pocket.
 const RIB_FROM_CORNER: f64 = 2.0;
 
-/// The label for the ESP32's user LED. That LED's hole is the one at the case's
-/// corner, and the label is round that corner, on the side wall. The firmware
-/// lights the LED when the player's output is S/PDIF, and turns it off when the
-/// output is analog.
-const LED_LABEL: &str = "S/PDIF";
-/// The height of the label's capitals. Smaller letters would have strokes too
-/// thin for a 0.4 mm nozzle.
-const LED_LABEL_H: f64 = 3.0;
-/// How deep the label is inlaid in the wall. It is two lines of a 0.4 mm
+/// The label for the ESP32's user LED, whose hole is the one nearest the case's
+/// corner. The label is in the lid's top, at the edge over that hole, and an
+/// arrow in the USB wall points from there down to the hole. The firmware lights the LED when the player's
+/// output is S/PDIF, and turns it off when the output is analog.
+const LED_LABEL: &str = "spdif";
+/// The height that the label's capitals would have. Smaller letters would have
+/// strokes too thin for a 0.4 mm nozzle.
+const LED_LABEL_H: f64 = 3.5;
+/// From the bottom of the label to the chamfer on the lid's edge.
+const LED_LABEL_FROM_EDGE: f64 = 0.8;
+/// The width of the arrow's shaft, and the width and length of its head. A
+/// wider head would reach the curve of the case's corner.
+const LED_ARROW: [f64; 3] = [0.8, 2.0, 1.6];
+/// How deep the arrow is inlaid in the wall. It is two lines of a 0.4 mm
 /// nozzle, and leaves two more of the wall behind it.
-const LED_LABEL_D: f64 = 0.8;
-/// From the end of the label to where the case's corner starts to curve.
-const LED_LABEL_FROM_CORNER: f64 = 1.6;
-/// The gap between the label and the arrow that goes from it round the corner
-/// to the LED's hole.
-const LED_ARROW_GAP: f64 = 0.7;
-/// The height of the arrow's shaft, and the length and height of its head.
-const LED_ARROW: [f64; 3] = [0.8, 1.4, 2.4];
-/// Where the arrow's tip is on the curve of the corner, in degrees round from
-/// the side wall. The curve ends at 90, right beside the chamfer of the hole.
-const LED_ARROW_TIP: f64 = 81.0;
+const LED_ARROW_D: f64 = 0.8;
+/// The gap between the arrow and the chamfers at its ends: the one on the
+/// hole, and the one on the wall's top.
+const LED_ARROW_GAP: f64 = 0.5;
 
 // The posts and catches that hold the boards down
 
@@ -289,8 +288,10 @@ const NOTCH_X: f64 = 7.0;
 
 const FONT: &str = "Liberation Sans";
 const INLAY_D: f64 = 0.6;
-/// The edge of the lid or of the base to the name, at least.
+/// The sides of the lid or of the base to the name, at least.
 const NAME_MARGIN: f64 = 3.5;
+/// The gap between the name and the LED's label, at least.
+const NAME_FROM_LABEL: f64 = 1.5;
 /// A capital's height as a share of the font's em.
 const CAP_SHARE: f64 = 0.72;
 /// From one line of a name to the next, as a share of the font's em.
@@ -423,17 +424,6 @@ fn along(x: f64) -> Plane {
     Plane {
         origin: x * DVec3::X,
         x: DVec3::Y,
-        y: DVec3::Z,
-    }
-}
-
-/// The plane along the case at `x`, as seen from outside the wall that the
-/// ESP32 is beside. A profile's x on it runs toward the USB wall, against the
-/// case's y, and its y is the case's z. It is extruded out of the case.
-fn beside(x: f64) -> Plane {
-    Plane {
-        origin: x * DVec3::X,
-        x: -DVec3::Y,
         y: DVec3::Z,
     }
 }
@@ -700,18 +690,44 @@ impl Case {
         self.esp.z_top + LED_HOLE_UP + LED_HOLE[1] / 2.0
     }
 
-    /// The label for the ESP32's user LED, on the plane that `beside` makes. It
-    /// is level with that LED's hole, and it ends near the case's corner.
+    /// The middle of the hole for the ESP32's user LED, across the case.
+    fn led_x(&self) -> f64 {
+        self.usb().x - LED_HOLE_ASIDE
+    }
+
+    /// The label for the ESP32's user LED, seen from above. It reads with the
+    /// RCA jacks at the back, as the name does, and starts over the arrow.
     fn led_label(&self) -> Result<Profile, Failed> {
         let em = LED_LABEL_H / CAP_SHARE;
         let label = text_on_line(LED_LABEL, em, FONT, FontStyle::Bold).map_err(|why| Failed {
             doing: "label",
             why,
         })?;
-        let [lo, hi] = label.bounds();
-        let corner = CORNER_R - WALL;
-        let end = dvec2(-corner - LED_LABEL_FROM_CORNER, self.led_z());
-        Ok(label.moved(end - dvec2(hi.x, (lo.y + hi.y) / 2.0)))
+        let [lo, _] = label.bounds();
+        let from = dvec2(
+            self.led_x() - LED_ARROW[1] / 2.0,
+            -WALL + EDGE_CHAMFER + LED_LABEL_FROM_EDGE,
+        );
+        Ok(label.moved(from - lo))
+    }
+
+    /// The arrow that points down to the hole for the ESP32's user LED, as seen
+    /// from outside the USB wall.
+    fn led_arrow(&self) -> Profile {
+        let [shaft, wide, head] = LED_ARROW;
+        let x = self.led_x();
+        let tip = self.led_z() + LED_HOLE[1] / 2.0 + SMALL_CHAMFER + LED_ARROW_GAP;
+        let top = self.z_rim - SMALL_CHAMFER - LED_ARROW_GAP;
+        let neck = tip + head;
+        Profile::polygon(&[
+            dvec2(x, tip),
+            dvec2(x + wide / 2.0, neck),
+            dvec2(x + shaft / 2.0, neck),
+            dvec2(x + shaft / 2.0, top),
+            dvec2(x - shaft / 2.0, top),
+            dvec2(x - shaft / 2.0, neck),
+            dvec2(x - wide / 2.0, neck),
+        ])
     }
 
     /// The outside of the case, seen from above: its middle and its size.
@@ -725,16 +741,16 @@ impl Case {
     /// A name, set in the middle of the lid, to read with the RCA jacks at
     /// the back. It is made smaller if it is too big for the lid.
     fn set_name(&self, name: &str) -> Result<Option<Profile>, Invalid> {
+        let wrong = |why| Invalid {
+            field: "names".into(),
+            why,
+        };
         let em = self.p.name_size / CAP_SHARE;
         let mut set: Option<Profile> = None;
         for (k, line) in name.trim().lines().enumerate() {
             if line.trim().is_empty() {
                 continue;
             }
-            let wrong = |why| Invalid {
-                field: "names".into(),
-                why,
-            };
             let line = text_on_line(line.trim(), em, FONT, FontStyle::Bold)
                 .map_err(wrong)?
                 .moved(dvec2(0.0, -LINE_SHARE * em * k as f64));
@@ -748,7 +764,13 @@ impl Case {
         };
         let [lo, hi] = set.bounds();
         let (middle, size) = self.outline();
-        let room = size - DVec2::splat(2.0 * NAME_MARGIN);
+        let [_, label] = self.led_label().map_err(|e| wrong(e.to_string()))?.bounds();
+        // The name is in the middle, so it stays as far from the RCA jacks'
+        // edge as it must from the LED's label.
+        let room = dvec2(
+            size.x - 2.0 * NAME_MARGIN,
+            2.0 * (middle.y - label.y - NAME_FROM_LABEL),
+        );
         let by = (room / (hi - lo)).min_element().min(1.0);
         Ok(Some(
             set.moved(-(lo + hi) / 2.0)
@@ -1028,48 +1050,12 @@ impl Drawing<'_> {
             .collect()
     }
 
-    /// The label for the ESP32's user LED, inlaid in the side wall. It stands
+    /// The arrow to the user LED's hole, inlaid in the USB wall. It stands
     /// `proud` of the wall's outside: 0 for the inlay, and more for the tool
     /// that cuts its place.
-    fn led_label(&self, proud: f64) -> Result<Solid, Failed> {
-        let bottom = beside(LED_LABEL_D - WALL - self.of.w / 2.0);
-        let label = self.of.led_label()?;
-        self.draw.extrude(&label.on(bottom), LED_LABEL_D + proud)
-    }
-
-    /// The arrow from the label to the LED's hole, inlaid in the case's corner
-    /// as deep as the label is. `proud` is as for the label.
     fn led_arrow(&self, proud: f64) -> Result<Solid, Failed> {
-        let of = self.of;
-        let z = of.led_z();
-        let (middle, size) = of.outline();
-        // A band along the outside of the walls, which the arrow is cut from,
-        // so that it follows the curve of the corner.
-        let ring = |out: f64| rrect(middle, size + DVec2::splat(2.0 * out), CORNER_R + out);
-        let band = ring(proud).difference(&ring(-LED_LABEL_D))?;
-        let [shaft, head, tall] = LED_ARROW;
-        let band = self.draw.up(&band, z - tall, 2.0 * tall)?;
-        // The arrow as seen from straight outside the corner. Its x is from the
-        // middle of the corner's curve toward the USB wall.
-        let plane = Plane {
-            origin: (middle - size / 2.0 + CORNER_R).extend(z),
-            x: dvec3(1.0, -1.0, 0.0).normalize(),
-            y: DVec3::Z,
-        };
-        let from = -(CORNER_R + LED_LABEL_FROM_CORNER - LED_ARROW_GAP) / SQRT_2;
-        let tip = CORNER_R * (LED_ARROW_TIP - 45.0).to_radians().sin();
-        let neck = tip - head;
-        let arrow = Profile::polygon(&[
-            dvec2(from, -shaft / 2.0),
-            dvec2(neck, -shaft / 2.0),
-            dvec2(neck, -tall / 2.0),
-            dvec2(tip, 0.0),
-            dvec2(neck, tall / 2.0),
-            dvec2(neck, shaft / 2.0),
-            dvec2(from, shaft / 2.0),
-        ]);
-        let arrow = self.draw.extrude(&arrow.on(plane), 2.0 * CORNER_R)?;
-        band.common(&arrow)
+        let arrow = self.of.led_arrow().on(across(LED_ARROW_D - WALL));
+        self.draw.extrude(&arrow, LED_ARROW_D + proud)
     }
 
     /// The notch in the top of the USB wall. Its floor slopes up into the
@@ -1112,7 +1098,6 @@ impl Drawing<'_> {
             body.extend(self.catches(board)?);
         }
         cuts.extend(self.led_holes()?);
-        cuts.push(self.led_label(PAST)?);
         cuts.push(self.led_arrow(PAST)?);
         cuts.push(self.notch()?);
         for x in of.rca_xs() {
@@ -1225,7 +1210,7 @@ impl Drawing<'_> {
         ])
     }
 
-    /// The lid, with a name cut into its top if it has one.
+    /// The lid, with the LED's label cut into its top, and a name if it has one.
     fn lid(&self, name: Option<&Profile>) -> Result<Solid, Failed> {
         let of = self.of;
         let (middle, size) = of.outline();
@@ -1270,14 +1255,14 @@ impl Drawing<'_> {
         }
         parts.push(self.post(&of.esp, ESP_POST, of.esp.z_top + ESP_SHIELD_H)?);
         parts.push(self.post(&of.dac, DAC_POST, of.dac.z_top + DAC_JACK_H)?);
-        let lid = self.draw.fuse(&parts)?;
-        match name {
-            Some(name) => lid.cut(&self.lid_inlay(name)?),
-            None => Ok(lid),
+        let mut cuts = vec![self.lid_inlay(&of.led_label()?)?];
+        if let Some(name) = name {
+            cuts.push(self.lid_inlay(name)?);
         }
+        self.draw.fuse(&parts)?.cut_all(&cuts)
     }
 
-    /// A name, flush in the lid's top.
+    /// A name or a label, flush in the lid's top.
     fn lid_inlay(&self, name: &Profile) -> Result<Solid, Failed> {
         self.draw.up(name, self.of.z_top - INLAY_D, INLAY_D)
     }
@@ -1498,15 +1483,8 @@ impl Project for SendspinAudio {
                             .color(&color)
                             .build(),
                         Piece::builder()
-                            .solid(drawing.led_label(0.0)?)
-                            .name("S/PDIF label")
-                            .parent("base")
-                            .color(&name_color)
-                            .several(true)
-                            .build(),
-                        Piece::builder()
                             .solid(drawing.led_arrow(0.0)?)
-                            .name("S/PDIF arrow")
+                            .name("spdif arrow")
                             .parent("base")
                             .color(&name_color)
                             .build(),
@@ -1575,6 +1553,14 @@ impl Project for SendspinAudio {
                             .parent("lid")
                             .color(&color)
                             .place(top_down)
+                            .build(),
+                        Piece::builder()
+                            .solid(drawing.lid_inlay(&lid.led_label()?)?)
+                            .name("spdif label")
+                            .parent("lid")
+                            .color(&name_color)
+                            .place(top_down)
+                            .several(true)
                             .build(),
                     ];
                     if let Some(set) = &set {

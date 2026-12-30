@@ -64,7 +64,7 @@ these for the XIAO and this wiring:
 SendspinZero limits Wi-Fi to `output_power: 8.5dB`. Remove that line to use
 the antenna at full power.
 
-The hole at the corner by the S/PDIF label shows the ESP32's user LED, which
+The hole that the arrow under "spdif" points to shows the ESP32's user LED, which
 should be lit in S/PDIF mode and off in analog mode. It is a plain LED on
 `GPIO21`, lit when the pin is low, so replace SendspinZero's `light:` block,
 which is for a WS2812.
