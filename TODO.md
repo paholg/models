@@ -17,7 +17,12 @@
 
 ## Sendspin audio case
 
-- Print again, and try whether the lid stays on and still pries off
+- Before printing, measure a XIAO ESP32S3 and its antenna, whose sizes are from
+  Seeed's files. Check the board's thickness first, and set `esp_thickness` if
+  it is not 1.25 mm
+- Print again, and try whether the lid's posts hold the boards, whether its
+  lip survives use, whether the lid stays on and still pries off, and whether
+  the RCA jacks fit
 
 ## Lattices (gcode/lattice)
 
