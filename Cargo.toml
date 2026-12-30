@@ -24,3 +24,15 @@ debug = false
 # release build goes on to an answer; generator checks its answers anyway.
 [profile.dev.package.cavalier_contours]
 debug-assertions = false
+
+# For the browser's hot reload: release's dependencies, which do the heavy
+# geometry, with this repo's own crates built incrementally.
+[profile.web]
+inherits = "release"
+opt-level = 1
+incremental = true
+codegen-units = 256
+
+[profile.web.package."*"]
+opt-level = 3
+codegen-units = 16

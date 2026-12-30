@@ -69,6 +69,11 @@ diff against="HEAD" *projects:
     cargo run --quiet --release --package cli -- diff --against "{{against}}" {{projects}}
     [ ! -e tmp/diff/diff.step ] || setsid freecad tmp/diff/diff.step nix/fit.FCMacro >/dev/null 2>&1 &
 
+# Serve the page in web/ at http://localhost:8790, to pick, set up, draw, look over and open the
+# projects in a browser. It rebuilds as the sources change.
+web *args:
+    cargo run --quiet --release --package serve -- {{args}}
+
 # Slice one of those projects with Orca's CLI, to tmp/slice/<project>.gcode, for checking what a
 # print comes out as. Takes --machine, --process and --filament preset names (see python/slice.py).
 [positional-arguments]

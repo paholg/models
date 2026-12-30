@@ -1,0 +1,499 @@
+//! The page in `web/`, served to this computer's browser while its sources
+//! change: `just web`.
+//!
+//! The server builds `crates/web` to wasm, builds it again whenever a source
+//! changes, and tells the page, which loads the new module in place. It also
+//! does the few things a page can't: it writes files to `gen/`, opens them in
+//! OrcaSlicer, and draws projects as of another commit.
+//!
+//! It only listens on this computer. Another site open in the same browser
+//! could still send requests here, so each request has to name this server as
+//! its host, and one that does something has to come from its own page.
+
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::{Cursor, Read};
+use std::os::unix::process::CommandExt;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime};
+
+use anyhow::{Context, bail, ensure};
+use clap::Parser;
+use serde_json::{Value, json};
+use tiny_http::{Header, Method, Request, Response, Server};
+
+/// Serve the models' page, and rebuild it as its sources change.
+#[derive(Parser)]
+struct Args {
+    #[arg(short, long, default_value_t = 8790)]
+    port: u16,
+
+    /// The npm package of three.js, unpacked.
+    #[arg(long, env = "THREE_JS")]
+    three_js: PathBuf,
+
+    /// The fonts that projects set text in.
+    #[arg(long, env = "WEB_FONTS")]
+    fonts: PathBuf,
+
+    /// SolidCraft's web app, unpacked, to open models in: optional.
+    #[arg(long, env = "SOLIDCRAFT_WEB")]
+    solidcraft: Option<PathBuf>,
+}
+
+type Reply = Response<Box<dyn Read + Send>>;
+
+/// How often sources are looked at for changes.
+const LOOK_EVERY: Duration = Duration::from_millis(250);
+/// How long a page that waits for news is kept waiting.
+const NEWS_WITHIN: Duration = Duration::from_secs(25);
+/// The largest file taken from the page.
+const LARGEST: u64 = 1 << 30;
+
+/// What the page is told of.
+#[derive(Default)]
+struct News {
+    /// Goes up with each change of any of this.
+    version: u64,
+    /// Which build of the wasm module is the latest: none before the first.
+    build: u64,
+    /// Goes up when the page's own files change.
+    page: u64,
+    building: bool,
+    /// What cargo said, if the sources don't build.
+    error: Option<String>,
+}
+
+struct State {
+    args: Args,
+    root: PathBuf,
+    news: Mutex<News>,
+    changed: Condvar,
+    /// The OrcaSlicer that was opened from here last.
+    orca: Mutex<Option<Child>>,
+    /// Held while a commit is built, because builds share one directory.
+    old: Mutex<()>,
+}
+
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl State {
+    fn tell(&self, change: impl FnOnce(&mut News)) {
+        let mut news = held(&self.news);
+        change(&mut news);
+        news.version += 1;
+        self.changed.notify_all();
+    }
+
+    /// Where the builds go, each in a folder of its number.
+    fn builds(&self) -> PathBuf {
+        self.root.join("tmp/web")
+    }
+
+    /// Builds the wasm module, and the JavaScript that calls it.
+    fn build(&self) {
+        self.tell(|news| news.building = true);
+        let number = held(&self.news).build + 1;
+        let made = self.make(&self.builds().join(number.to_string()));
+        // A page may still be loading the last few builds, but no older one.
+        if let Some(stale) = number.checked_sub(4) {
+            let _ = fs::remove_dir_all(self.builds().join(stale.to_string()));
+        }
+        if let Err(error) = &made {
+            eprintln!("{error:#}");
+        }
+        self.tell(|news| {
+            news.building = false;
+            match made {
+                Ok(()) => (news.build, news.error) = (number, None),
+                Err(error) => news.error = Some(format!("{error:#}")),
+            }
+        });
+    }
+
+    fn make(&self, to: &Path) -> anyhow::Result<()> {
+        let mut cargo = Command::new("cargo");
+        cargo.args(["build", "--profile", "web", "--package", "web"]);
+        cargo.args(["--target", "wasm32-unknown-unknown", "--color", "never"]);
+        run(cargo.current_dir(&self.root))?;
+        let mut bindgen = Command::new("wasm-bindgen");
+        bindgen.args(["--target", "web", "--no-typescript", "--out-dir"]);
+        bindgen.arg(to);
+        bindgen.arg("target/wasm32-unknown-unknown/web/web.wasm");
+        run(bindgen.current_dir(&self.root))
+    }
+
+    /// The wasm module's sources as cargo lists them, the SVGs and such that
+    /// it includes too, and whether each is there and since when.
+    fn sources(&self) -> BTreeMap<PathBuf, Option<SystemTime>> {
+        let list = self.root.join("target/wasm32-unknown-unknown/web/web.d");
+        let listed = fs::read_to_string(list).unwrap_or_default();
+        let mut all: Vec<PathBuf> = listed.split_whitespace().skip(1).map(Into::into).collect();
+        // Before anything builds there is no list, and the first source may
+        // be the one at fault.
+        let crates = ["generator", "kernel-brepkit", "web"];
+        for name in crates {
+            files(&self.root.join("crates").join(name), &mut all);
+        }
+        all.push(self.root.join("Cargo.toml"));
+        all.push(self.root.join("Cargo.lock"));
+        stamped(all)
+    }
+
+    fn page(&self) -> BTreeMap<PathBuf, Option<SystemTime>> {
+        let mut all = Vec::new();
+        files(&self.root.join("web"), &mut all);
+        stamped(all)
+    }
+
+    /// Builds, and again whenever a source changes.
+    fn watch(&self) {
+        let (mut sources, mut page) = (self.sources(), self.page());
+        self.build();
+        loop {
+            std::thread::sleep(LOOK_EVERY);
+            let now = self.page();
+            if now != page {
+                page = now;
+                self.tell(|news| news.page += 1);
+            }
+            let now = self.sources();
+            if now != sources {
+                // The build may list other sources than the last did, so
+                // what counts as unchanged is what was there before it.
+                sources = now;
+                self.build();
+                let after = self.sources();
+                let same = |(path, at): (&PathBuf, &Option<SystemTime>)| {
+                    sources.get(path).is_none_or(|before| before == at)
+                };
+                if after.iter().all(same) {
+                    sources = after;
+                }
+            }
+        }
+    }
+
+    /// The news, once there is any since `since`, or after a while.
+    fn news(&self, since: u64) -> Value {
+        let news = held(&self.news);
+        let (news, _) = self
+            .changed
+            .wait_timeout_while(news, NEWS_WITHIN, |news| news.version == since)
+            .unwrap_or_else(PoisonError::into_inner);
+        json!({
+            "version": news.version,
+            "build": news.build,
+            "page": news.page,
+            "building": news.building,
+            "error": news.error,
+            "solidcraft": self.args.solidcraft.is_some(),
+        })
+    }
+
+    /// The file on disk that a path of the page's is of.
+    fn file(&self, path: &str) -> Option<PathBuf> {
+        let relative = Path::new(path);
+        if !relative
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+        {
+            return None;
+        }
+        let (first, rest) = path.split_once('/').unwrap_or((path, ""));
+        Some(match first {
+            "" => self.root.join("web/index.html"),
+            // The same layout as `just web-dist` makes.
+            "three" => {
+                let from = match rest {
+                    "three.module.js" | "three.core.js" => "build",
+                    _ => "examples/jsm/controls",
+                };
+                self.args.three_js.join(from).join(rest)
+            }
+            "fonts" => self.args.fonts.join(rest),
+            "wasm" => self.builds().join(rest),
+            "gen" => self.root.join("gen").join(rest),
+            "old" => self.root.join("tmp/diff/kept").join(rest),
+            "solidcraft" => {
+                let rest = if rest.is_empty() { "index.html" } else { rest };
+                self.args.solidcraft.as_ref()?.join(rest)
+            }
+            _ => self.root.join("web").join(relative),
+        })
+    }
+
+    /// Writes a file the page made to `gen/`, where `just generate` would.
+    fn save(&self, project: &str, name: &str, bytes: &[u8]) -> anyhow::Result<PathBuf> {
+        for part in [project, name] {
+            let plain = |c: char| c.is_ascii_alphanumeric() || "-_. ".contains(c);
+            ensure!(
+                !part.is_empty() && !part.starts_with('.') && part.chars().all(plain),
+                "{part:?} is no name for a file"
+            );
+        }
+        let kind = Path::new(name).extension().and_then(|kind| kind.to_str());
+        ensure!(
+            matches!(kind, Some("3mf" | "step")),
+            "{name} is neither a 3MF nor a STEP file"
+        );
+        let folder = self.root.join("gen").join(project);
+        fs::create_dir_all(&folder)?;
+        let path = folder.join(name);
+        fs::write(&path, bytes).with_context(|| format!("writing {}", path.display()))?;
+        Ok(path)
+    }
+
+    /// Opens a file in OrcaSlicer, and closes the one opened from here last.
+    fn open(&self, path: &Path) -> anyhow::Result<()> {
+        let mut orca = held(&self.orca);
+        if let Some(mut last) = orca.take()
+            && last.try_wait()?.is_none()
+        {
+            // It leads a process group of its own, which reaches what it
+            // started too: Orca runs inside a sandbox wrapper.
+            Command::new("kill")
+                .args(["-TERM", "--", &format!("-{}", last.id())])
+                .status()?;
+            last.wait()?;
+        }
+        let opened = Command::new("orca-slicer")
+            .arg(path)
+            // Orca writes a result.json into its working directory.
+            .current_dir(std::env::temp_dir())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .context("opening orca-slicer")?;
+        *orca = Some(opened);
+        Ok(())
+    }
+
+    /// Draws a project's pieces as of a commit, to `tmp/diff/kept`, and
+    /// names their files.
+    fn old(&self, project: &str, commit: &str) -> anyhow::Result<Value> {
+        ensure!(
+            !project.starts_with('-') && !commit.starts_with('-'),
+            "neither a project's name nor a commit's starts with a dash"
+        );
+        let _one = held(&self.old);
+        let mut models = Command::new("cargo");
+        models.args(["run", "--quiet", "--release", "--package", "cli", "--"]);
+        models.args(["diff", project, "--old-only", "--against", commit]);
+        run(models.current_dir(&self.root))?;
+        let folder = self.root.join("tmp/diff/kept").join(project);
+        let mut names = Vec::new();
+        // A project the commit hasn't got leaves no folder.
+        for entry in fs::read_dir(folder).into_iter().flatten() {
+            names.push(entry?.file_name().to_string_lossy().into_owned());
+        }
+        Ok(json!({ "files": names }))
+    }
+
+    fn reply(&self, request: &mut Request) -> anyhow::Result<Reply> {
+        let ours = ["localhost", "127.0.0.1"].map(|host| format!("{host}:{}", self.args.port));
+        let header = |name: &'static str| {
+            let mut all = request.headers().iter();
+            let found = all.find(|header| header.field.equiv(name));
+            found.map(|header| header.value.as_str().to_string())
+        };
+        if !header("Host").is_some_and(|host| ours.contains(&host)) {
+            return Ok(text(403, "This server answers only to localhost."));
+        }
+        let url = request.url().to_string();
+        let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+        let path = decoded(path.trim_start_matches('/'));
+        let query: BTreeMap<String, String> = query
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .map(|(name, value)| (decoded(name), decoded(value)))
+            .collect();
+        let asked = |name: &str| query.get(name).map(String::as_str).unwrap_or_default();
+        if *request.method() == Method::Post {
+            let origin = header("Origin");
+            if !origin.is_some_and(|origin| ours.iter().any(|o| origin == format!("http://{o}"))) {
+                return Ok(text(403, "Only this server's own page may ask for that."));
+            }
+            let mut bytes = Vec::new();
+            request.as_reader().take(LARGEST).read_to_end(&mut bytes)?;
+            return Ok(match path.as_str() {
+                "api/save" | "api/open" => {
+                    let path = self.save(asked("project"), asked("name"), &bytes)?;
+                    if url.starts_with("/api/open") {
+                        self.open(&path)?;
+                    }
+                    let path = path.strip_prefix(&self.root).unwrap_or(&path);
+                    data(&json!({ "path": path }))
+                }
+                "api/old" => data(&self.old(asked("project"), asked("commit"))?),
+                _ => text(404, "There is nothing here to do."),
+            });
+        }
+        match path.as_str() {
+            "api/news" => return Ok(data(&self.news(asked("since").parse().unwrap_or(0)))),
+            "fonts/index.json" => {
+                let mut names = Vec::new();
+                for entry in fs::read_dir(&self.args.fonts)? {
+                    names.push(entry?.file_name().to_string_lossy().into_owned());
+                }
+                return Ok(data(&json!(names)));
+            }
+            _ => {}
+        }
+        let found = self.file(&path).filter(|file| file.is_file());
+        let Some(file) = found else {
+            return Ok(text(404, "There is no such file."));
+        };
+        let kind = match file.extension().and_then(|kind| kind.to_str()) {
+            Some("html") => "text/html; charset=utf-8",
+            Some("js" | "mjs") => "text/javascript; charset=utf-8",
+            Some("css") => "text/css; charset=utf-8",
+            Some("json") => "application/json",
+            Some("wasm") => "application/wasm",
+            Some("svg") => "image/svg+xml",
+            _ => "application/octet-stream",
+        };
+        let file = File::open(file)?;
+        let length = file.metadata()?.len() as usize;
+        Ok(reply(200, kind, Box::new(file), length))
+    }
+}
+
+/// Runs a command, whose errors are what it wrote to stderr.
+fn run(command: &mut Command) -> anyhow::Result<()> {
+    let done = command
+        .stdin(Stdio::null())
+        .output()
+        .with_context(|| format!("running {:?}", command.get_program()))?;
+    if !done.status.success() {
+        bail!("{}", String::from_utf8_lossy(&done.stderr).trim());
+    }
+    Ok(())
+}
+
+/// Every file in a folder, and in the folders in it.
+fn files(folder: &Path, all: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files(&path, all);
+        } else {
+            all.push(path);
+        }
+    }
+}
+
+fn stamped(all: Vec<PathBuf>) -> BTreeMap<PathBuf, Option<SystemTime>> {
+    let since = |path: &PathBuf| fs::metadata(path).and_then(|m| m.modified()).ok();
+    all.into_iter()
+        .map(|path| {
+            let since = since(&path);
+            (path, since)
+        })
+        .collect()
+}
+
+/// A part of a URL, its `%20`s and such as what they stand for.
+fn decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = text.get(i + 1..i + 3);
+        match hex.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
+            Some(byte) if bytes[i] == b'%' => {
+                out.push(byte);
+                i += 3;
+            }
+            _ => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn reply(status: u16, kind: &str, body: Box<dyn Read + Send>, length: usize) -> Reply {
+    let header = |name: &str, value: &str| {
+        Header::from_bytes(name, value).expect("these are plain names and values")
+    };
+    let headers = vec![
+        header("Content-Type", kind),
+        // Whatever is served may be another file the next time.
+        header("Cache-Control", "no-store"),
+    ];
+    Response::new(status.into(), headers, body, Some(length), None)
+}
+
+fn text(status: u16, said: &str) -> Reply {
+    let body = Cursor::new(said.as_bytes().to_vec());
+    reply(
+        status,
+        "text/plain; charset=utf-8",
+        Box::new(body),
+        said.len(),
+    )
+}
+
+fn data(value: &Value) -> Reply {
+    let text = value.to_string();
+    let length = text.len();
+    reply(200, "application/json", Box::new(Cursor::new(text)), length)
+}
+
+fn main() -> anyhow::Result<()> {
+    let args = Args::parse();
+    let top = Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .context("running git")?;
+    ensure!(top.status.success(), "not in a git repo");
+    let root = PathBuf::from(String::from_utf8(top.stdout)?.trim());
+    let port = args.port;
+    let server = Server::http(("127.0.0.1", port))
+        .map_err(|e| anyhow::anyhow!("{e}"))
+        .with_context(|| format!("listening on port {port}"))?;
+    let state = Arc::new(State {
+        args,
+        root,
+        news: Mutex::default(),
+        changed: Condvar::new(),
+        orca: Mutex::default(),
+        old: Mutex::default(),
+    });
+    println!("http://localhost:{port}");
+    let watching = state.clone();
+    std::thread::spawn(move || watching.watch());
+    for mut request in server.incoming_requests() {
+        let state = state.clone();
+        // A page that waits for news holds its thread, so each request gets
+        // a thread of its own.
+        std::thread::spawn(move || {
+            let reply = state
+                .reply(&mut request)
+                .unwrap_or_else(|error| text(500, &format!("{error:#}")));
+            // The page may have gone, which is no trouble.
+            let _ = request.respond(reply);
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_url_is_decoded() {
+        assert_eq!(decoded("a%20b%2Fc"), "a b/c");
+        assert_eq!(decoded("100%"), "100%");
+        assert_eq!(decoded("%é"), "%é");
+    }
+}

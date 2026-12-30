@@ -88,6 +88,21 @@
           pkgs.orbitron
         ];
 
+        # What the page in web/ draws with.
+        three-js = pkgs.fetchzip {
+          url = "https://registry.npmjs.org/three/-/three-0.188.0.tgz";
+          hash = "sha256-nmdQn2XXbx8PEFrIsIIivZrUuhRgfC/2mPSQTGRknPQ=";
+        };
+
+        # The fonts the projects name, for the page to load: a browser gives
+        # wasm none of its system's. Their licenses go with them.
+        web-fonts = pkgs.runCommand "web-fonts" { } ''
+          mkdir $out
+          cp ${pkgs.liberation_ttf}/share/fonts/truetype/LiberationSans-Bold.ttf $out/
+          cp ${pkgs.gyre-fonts}/share/fonts/opentype/texgyre{bonum-bold,schola-bold,heros-bold,termes-regular,termes-bold,termes-bolditalic}.otf $out/
+          cp "${pkgs.orbitron}/share/fonts/opentype/Orbitron Bold.otf" $out/orbitron-bold.otf
+        '';
+
         # Include native dependencies for the Python packages with uv.
         uv = pkgs.symlinkJoin {
           name = "uv";
@@ -141,6 +156,7 @@
           packages =
             with pkgs;
             [
+              binaryen
               cargo-edit
               cargo-machete
               cargo-nextest
@@ -153,6 +169,8 @@
               typst
               unzip
               util-linux
+              # The version crates/web asks for.
+              wasm-bindgen-cli_0_2_130
               xdg-utils
             ]
             ++ [
@@ -169,6 +187,10 @@
           # rebuild of orca-slicer (after a nixpkgs update, say) needn't fetch it again
           # from a URL that has since moved on.
           ORCA_APPIMAGE = orca-appimage;
+
+          # For the page in web/: crates/serve reads these.
+          THREE_JS = three-js;
+          WEB_FONTS = web-fonts;
 
           FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = fonts; };
         };
