@@ -7,10 +7,17 @@
 # gen/games/jenga/box-strip.step becomes tmp/freecad/gen/games/jenga/box-strip.FCStd.
 #
 # Then it watches the STEP file, and when it's written again, as by generating,
-# reimports it into the same document, keeping the camera and what's hidden, so
-# FreeCAD needn't be restarted to see a change. While the file is gone, as when
-# generating deletes it to write it again, or its object is no longer in the
-# project, or generating failed, the document's tab says so.
+# updates the open document from it, so FreeCAD needn't be restarted to see a
+# change. While the file is gone, as when generating deletes it to write it
+# again, or its object is no longer in the project, or generating failed, the
+# document's tab says so.
+#
+# The update reads the file into a hidden document and copies each new shape
+# into the open object with the same path of labels, rather than replacing the
+# objects. FreeCAD crashes when the selection, a measurement or the 3D view
+# still refers to an object that was deleted, so the open objects survive the
+# update, along with what's hidden and any move made by hand. Only a piece that
+# the file no longer holds is deleted, after the selection is cleared.
 #
 # FreeCAD imports a piece of several solids as a group of them: each is made
 # one object again, so that a group is only ever one the project made.
@@ -18,8 +25,10 @@
 # What the file holds goes in an assembly, named for the file, with its groups
 # as the assembly's parts: so that the Assembly workbench's exploded views can
 # pull it apart: it opens in that workbench, the assembly active, as its
-# commands want it. Those are kept through a reload, by the labels of what they
-# move, and a reload waits for an open task, such as one being edited.
+# commands want it. An exploded view keeps working through an update, since
+# the objects it moves are kept. An update waits while a task is open, such as
+# an exploded view being edited, because the task moves the parts for a while
+# and puts them back when it closes.
 import hashlib
 import re
 import sys
@@ -30,13 +39,14 @@ import FreeCAD
 import FreeCADGui as Gui
 import ImportGui
 import Part
-import UtilsAssembly
 from PySide import QtCore
 
 # How often to look at the STEP file, in milliseconds.
 POLL = 500
 # What the tab says while the file is gone.
 GONE = " (missing)"
+# The types of object a STEP import makes, which an update matches up.
+SHAPES = ("App::Part", "Part::Feature")
 
 
 def save(doc, saved: Path) -> None:
@@ -128,68 +138,63 @@ def assemble(doc, assembly=None):
     return assembly
 
 
-def exploded(doc) -> list:
-    """The document's exploded views, to make again of what's imported next:
-    the label of each and its moves, a move being its label, type, transform
-    and what it moves. Those are paths of labels, from the assembly down, since
-    an import names its objects by the order they come in."""
-    views = []
-    for view in doc.Objects:
-        if not isinstance(getattr(view, "Proxy", None), CommandCreateView.ExplodedView):
+def imported(doc) -> list:
+    """What a STEP import put in `doc`, as assemble() puts it in the assembly:
+    the children of the part the file's own compound came in as, or each other
+    root as it is."""
+    found = []
+    for root in doc.RootObjects:
+        found.extend(root.Group if root.TypeId == "App::Part" else [root])
+    return found
+
+
+def tree(objects: list, path: tuple = ()) -> dict:
+    """Each part and shape among `objects` and in their parts, by its path of
+    labels. The path matches an object to the one a later import makes of the
+    same piece, since an import names its objects by the order they come in."""
+    found = {}
+    for o in objects:
+        if o.TypeId not in SHAPES:
             continue
-        moves = []
-        for move in view.Group:
-            moved = []
-            for sub in (move.References or (None, []))[1]:
-                # A path of names, ending in the element's, which is empty.
-                objects = [doc.getObject(name) for name in sub.split(".")[:-1]]
-                if all(objects):
-                    moved.append(tuple(o.Label for o in objects))
-            moves.append((move.Label, move.MoveType, move.MovementTransform, moved))
-        views.append((view.Label, moves))
-    return views
+        at = (*path, o.Label)
+        found[at] = o
+        if o.TypeId == "App::Part":
+            found.update(tree(o.Group, at))
+    return found
 
 
-def explode(assembly, views: list) -> None:
-    """Make exploded() views again, of what the assembly holds now: a move of
-    what's still there by its label, and none of what isn't."""
-    subs = {}
+def restyle(source, target) -> None:
+    """Give each shape under `target` the look of the one in the same place under
+    `source`, which has the same structure."""
+    for s, t in zip(tree([source]).values(), tree([target]).values()):
+        if s.TypeId == "Part::Feature" and t.TypeId == "Part::Feature":
+            t.ViewObject.ShapeAppearance = s.ViewObject.ShapeAppearance
+            t.ViewObject.Transparency = s.ViewObject.Transparency
 
-    def index(group, names: tuple, labels: tuple) -> None:
-        for o in group.Group:
-            at = (*names, o.Name), (*labels, o.Label)
-            subs[at[1]] = ".".join(at[0]) + "."
-            if o.TypeId == "App::Part":
-                index(o, *at)
 
-    index(assembly, (), ())
-    for label, moves in views:
-        # As the workbench's own command makes them.
-        view = UtilsAssembly.getViewGroup(assembly).newObject(
-            "App::FeaturePython", "Exploded View"
-        )
-        CommandCreateView.ExplodedView(view)
-        CommandCreateView.ViewProviderExplodedView(view.ViewObject)
-        if view.Label != label:
-            view.Label = label
-        made = []
-        for name, kind, transform, moved in moves:
-            found = [subs[path] for path in moved if path in subs]
-            if not found:
-                continue
-            move = assembly.newObject("App::FeaturePython", "Move")
-            CommandCreateView.ExplodedViewStep(
-                move, CommandCreateView.ExplodedViewStepTypes.index(kind)
-            )
-            CommandCreateView.ViewProviderExplodedViewStep(move.ViewObject)
-            if move.Label != name:
-                move.Label = name
-            move.MovementTransform = transform
-            move.References = [assembly, found]
-            # Its lines, which show only while the view is edited.
-            move.Visibility = False
-            made.append(move)
-        view.Group = made
+def unlink(doc, names: set) -> None:
+    """Take the objects named out of every exploded view's moves, before they
+    are deleted, and delete a move that has nothing left to move."""
+    for move in doc.Objects:
+        if not isinstance(
+            getattr(move, "Proxy", None), CommandCreateView.ExplodedViewStep
+        ):
+            continue
+        if not move.References:
+            continue
+        root, subs = move.References
+        # Each is a path of names, ending in the element's, which is empty.
+        kept = [sub for sub in subs if not names & set(sub.split(".")[:-1])]
+        if len(kept) == len(subs):
+            continue
+        if kept:
+            move.References = [root, kept]
+        else:
+            doc.removeObject(move.Name)
+
+
+def assembly(doc):
+    return next(o for o in doc.Objects if o.TypeId == "Assembly::AssemblyObject")
 
 
 def digest(path: Path) -> bytes:
@@ -197,8 +202,8 @@ def digest(path: Path) -> bytes:
 
 
 class Watcher:
-    """Reimport `step` into `doc` once it's been written again and has stopped
-    changing, so as not to read it half written."""
+    """Update `doc` from `step` once the file has been written again and has
+    stopped changing, so as not to read it half written."""
 
     def __init__(self, doc, step: Path, saved: Path):
         self.doc_name = doc.Name
@@ -209,6 +214,11 @@ class Watcher:
         # What it last saw, which must hold still for one poll before a reload.
         self.pending = None
         self.label = doc.Label
+        # Where the file put each part and shape, by its path of labels, to
+        # tell how far each was since moved by hand.
+        self.placed = {
+            path: o.Placement for path, o in tree(assembly(doc).Group).items()
+        }
         self.timer = QtCore.QTimer()
         self.timer.timeout.connect(self.poll)
         self.timer.start(POLL)
@@ -228,8 +238,9 @@ class Watcher:
             WATCHERS.pop(self.doc_name, None)
             return
         if Gui.Control.activeDialog():
-            # A task is open, an exploded view's say, on what a reload would
-            # take from under it: wait for it to close.
+            # A task is open, such as an exploded view being edited, which has
+            # moved parts that it will put back when it closes: wait for it to
+            # close, so as not to take its moves for moves made by hand.
             return
         now = self.stat()
         if now is None:
@@ -263,37 +274,67 @@ class Watcher:
             FreeCAD.Console.PrintWarning(f"{self.step} is missing; showing what it was\n")
 
     def reload(self, doc) -> None:
-        gui = Gui.getDocument(doc.Name)
-        view = gui.activeView() if gui else None
-        camera = view.getCamera() if view else None
-        hidden = {o.Label for o in doc.Objects if not o.Visibility}
-        views = exploded(doc)
-        # All but the assembly and the groups it keeps its joints and views in.
-        assembly = next(
-            (o for o in doc.Objects if o.TypeId == "Assembly::AssemblyObject"), None
-        )
-        kept = {assembly} | {
-            o
-            for o in (assembly.Group if assembly else [])
-            if o.TypeId in ("Assembly::JointGroup", "Assembly::ViewGroup")
-        }
-        for name in [o.Name for o in doc.Objects if o not in kept]:
-            # Removing a group may already have taken what's in it.
-            if doc.getObject(name) is not None:
-                doc.removeObject(name)
+        # Hidden, so that no tab opens for it.
+        read = FreeCAD.newDocument("FitReload", hidden=True, temp=True)
         try:
-            ImportGui.insert(str(self.step), doc.Name)
-        except Exception as e:
+            ImportGui.insert(str(self.step), read.Name)
+            whole(read)
+            self.update(doc, read)
+        # Any failure leaves the document as it was, and must not stop the watcher.
+        except Exception as e:  # noqa: BLE001
             FreeCAD.Console.PrintError(f"Reloading {self.step}: {e}\n")
             return
-        explode(assemble(doc, assembly), views)
-        for o in doc.Objects:
-            if o.Label in hidden:
-                o.Visibility = False
-        if view and camera:
-            view.setCamera(camera)
+        finally:
+            FreeCAD.closeDocument(read.Name)
+            # The import makes the hidden document the active one.
+            FreeCAD.setActiveDocument(doc.Name)
+            Gui.setActiveDocument(doc.Name)
         save(doc, self.saved)
         FreeCAD.Console.PrintMessage(f"Reloaded {self.step}\n")
+
+    def update(self, doc, read) -> None:
+        """Make what `doc`'s assembly holds match what was imported into
+        `read`, keeping every object whose path of labels is in both."""
+        held = assembly(doc)
+        old = tree(held.Group)
+        new = tree(imported(read))
+        # The 3D view's highlight and the selection refer to objects and their
+        # faces by name, and FreeCAD crashes on the next click when the faces
+        # have changed or the object is gone.
+        Gui.Selection.clearPreselection()
+        Gui.Selection.clearSelection()
+
+        gone = [path for path in old if path not in new]
+        names = {old[path].Name for path in gone}
+        unlink(doc, names)
+        for name in names:
+            # Removing a part may already have taken what's in it.
+            if doc.getObject(name) is not None:
+                doc.removeObject(name)
+
+        for path, o in new.items():
+            kept = old.get(path)
+            if kept is None or kept.TypeId != o.TypeId:
+                continue
+            # The move made by hand since the last import, which the new
+            # position keeps.
+            moved = kept.Placement * self.placed.get(path, kept.Placement).inverse()
+            if o.TypeId == "Part::Feature":
+                # Setting the shape also sets the placement, to the shape's own.
+                kept.Shape = o.Shape
+                restyle(o, kept)
+            kept.Placement = moved * o.Placement
+
+        # A piece that's new, but not one in a part that's new too, which comes
+        # with its part.
+        for path, o in new.items():
+            if path in old or (len(path) > 1 and path[:-1] not in old):
+                continue
+            made = doc.copyObject(o, True)
+            restyle(o, made)
+            (old[path[:-1]] if len(path) > 1 else held).addObject(made)
+
+        self.placed = {path: o.Placement for path, o in new.items()}
 
 
 # Kept here, by document, so their timers aren't collected.
