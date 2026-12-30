@@ -66,6 +66,7 @@ pub static PROJECTS: &[&dyn DynProject] = &[
     &projects::magic_octagon_rotating::MagicOctagonRotating,
     &projects::paper_s3_wallplate::PaperS3Wallplate,
     &projects::party_sign::PartySign,
+    &projects::sendspin_audio::SendspinAudio,
     &projects::set_box::SetBox,
     &projects::sunlight_lamp_mount::SunlightLampMount,
     &projects::the_crew::DeepSea,

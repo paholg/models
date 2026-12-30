@@ -15,6 +15,10 @@
 
 - Measure the USB-C
 
+## Sendspin audio case
+
+- Print, and try the snaps and how the boards sit
+
 ## Lattices (gcode/lattice)
 
 - Print strands (now as one raft)

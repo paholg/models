@@ -1,0 +1,1171 @@
+//! A snap-together case for a Sendspin audio player: an ESP32-S3-Zero and a
+//! PCM5102A DAC board side by side, the ESP32's USB-C port through one end
+//! wall, the left and right panel-mount RCA jacks through the other end
+//! wall, and the S/PDIF RCA jack by itself through the side wall beside
+//! the ESP32, behind that board.
+//!
+//! The base is a tray. Each board lies in it on four posts under its
+//! corners, between fences that keep it from sliding. The ESP32's near end
+//! is held down by its USB receptacle, which sits in its hole in the wall,
+//! and the DAC's near end goes under two catches on the wall. A finger
+//! that stands down from the lid presses on the far end of each board, so
+//! the boards are held once the lid is on, and lift out once it is off.
+//!
+//! The DAC lies with its unused 3.5 mm jack, which sticks out past one long
+//! edge of its board, toward the case's wall. The boards are joined by
+//! wires soldered to their tops, and the case is larger than its parts
+//! need, to leave room for those wires and for fitting the jacks.
+//!
+//! The lid is a plate with a lip that goes inside the tray's walls. A ridge
+//! on each side of the lip snaps into a groove in the tray's side walls. A
+//! notch in the top of the USB wall lets a blade under the lid to pry it
+//! off again.
+//!
+//! The name is inlaid in the lid's top, flush, in a second color.
+//!
+//! x runs across the case, along the wall with the left and right jacks,
+//! which is called the RCA wall here. The ESP32 and the S/PDIF jack are on
+//! the -x side. y runs from the
+//! inside of the USB wall, at y = 0, to the RCA wall. z is up from the
+//! table. The base prints as it stands; the lid prints top down, so the
+//! name is in its first layers.
+
+use std::rc::Rc;
+
+use glam::{DVec2, DVec3, dvec2, dvec3};
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+use crate::{
+    Design, Draw, Failed, Finding, FontStyle, Invalid, Kind, Object, OrcaSettings, Piece,
+    Placement, Plane, Printer, Profile, Project, Skip, Solid, View, text,
+};
+
+// The case
+
+const WALL: f64 = 1.6;
+const FLOOR: f64 = 1.2;
+const LID_T: f64 = 1.6;
+/// The radius of the case's corners, seen from above.
+const CORNER_R: f64 = 3.0;
+/// The radius of the cavity's corners. It is small because a board's square
+/// corner sits in each front corner.
+const CAVITY_R: f64 = 0.5;
+/// Off the case's bottom and top edges.
+const EDGE_CHAMFER: f64 = 0.6;
+/// Off the edges at the seam between the base and the lid, and off the
+/// mouths of the openings.
+const SMALL_CHAMFER: f64 = 0.3;
+/// Off the inside of the walls' top, to lead the lid's lip in.
+const LEAD_IN: f64 = 0.4;
+
+// The boards. Both lie component side up, a short end against the USB
+// wall. Their sizes were measured with calipers on the boards themselves.
+// Where the USB receptacle and the antenna are on the ESP32 is from
+// Waveshare's drawing and 3D model of it.
+
+/// The ESP32-S3-Zero: across, and along from its USB end.
+const ESP: [f64; 2] = [18.0, 23.4];
+/// How far the USB receptacle sticks out past the end of the ESP32's board.
+/// It is as much as the wall's thickness, so the receptacle's end is about
+/// level with the outside of the wall, and any plug reaches it.
+const USB_OVERHANG: f64 = 1.6;
+/// The PCM5102A board: across, and along.
+const DAC: [f64; 2] = [17.0, 32.3];
+/// How far the DAC's 3.5 mm jack sticks out past the long edge of its
+/// board. That edge faces the case's wall.
+const DAC_JACK_SIDE: f64 = 1.55;
+/// The room between that jack and the wall.
+const DAC_JACK_ROOM: f64 = 1.0;
+/// The DAC's jack: across its board from the end that sticks out, and
+/// along it. Only the picture of the board in the assembly uses these.
+const DAC_JACK: [f64; 2] = [9.0, 6.0];
+/// From the far end of the DAC's board to its jack.
+const DAC_JACK_FROM_END: f64 = 2.8;
+/// The center of the USB-C receptacle above the top of the ESP32's board.
+const USB_ABOVE_BOARD: f64 = 1.7;
+/// The USB-C receptacle's shell, across and high.
+const USB_SHELL: [f64; 2] = [8.94, 3.26];
+/// Room around that shell in the wall.
+const USB_CLEAR: f64 = 0.35;
+
+/// How far the boards' undersides are above the floor, where the case is
+/// tall enough. The wires are soldered to the boards' tops, so the boards
+/// sit low, and the room for the wires is above them.
+const STANDOFF: f64 = 3.0;
+/// The least that the boards may be above the floor: room for the solder
+/// joints of wires that go through the boards.
+const STANDOFF_LEAST: f64 = 2.0;
+/// The height of the DAC's 3.5 mm jack above its board.
+const DAC_JACK_H: f64 = 4.65;
+/// How far a ledge reaches under a board's corner. It
+/// is small because both boards have pads close to their corners.
+const GRIP: f64 = 1.0;
+/// A fence's thickness and its length along a board's edge.
+const FENCE_T: f64 = 1.2;
+const FENCE_L: f64 = 3.0;
+/// How far a fence's top is below its board's top, clear of what is
+/// soldered to the board's edge.
+const FENCE_BELOW: f64 = 0.2;
+/// The radius of the upright edges of the ledges and fences.
+const PLAN_ROUND: f64 = 0.3;
+/// How far a board squashes each crush rib as it goes in. A crush rib is a
+/// thin upright ridge on a fence. Two stand beside each board and two
+/// behind it, and push it against the wall or fence opposite, so that the
+/// board has no play though its pocket is larger than it is.
+const CRUSH: f64 = 0.15;
+/// A crush rib's width where it leaves its fence.
+const RIB_W: f64 = 0.5;
+/// The height over which a crush rib's top slopes back to its fence, to
+/// lead the board in.
+const RIB_LEAD: f64 = 0.5;
+/// How far a crush rib is from the corner of the pocket.
+const RIB_FROM_CORNER: f64 = 2.0;
+
+// The fingers and catches that hold the boards down
+
+/// A finger's size: across the case, and along it. A finger stands down
+/// from the lid onto the far end of a board.
+const FINGER: [f64; 2] = [4.0, 3.0];
+/// How much of a finger's length is over its board. The rest is past the
+/// board's end, so that the finger presses on the bare edge of the board.
+const FINGER_ON: f64 = 0.8;
+/// The radius of a finger's upright edges.
+const FINGER_R: f64 = 0.6;
+/// Where the ESP32's finger is: from where to where, measured from the
+/// side of the board's pocket at the case's wall. The ESP32's antenna is
+/// on its far end, further from that side, and its last pads are at the
+/// corners, and the finger comes down between them.
+const ESP_FINGER: [f64; 2] = [3.6, 7.6];
+/// Where the DAC's finger is, measured the same way. It is past the 3.5 mm
+/// jack, and short of the row of holes along the board's other edge.
+const DAC_FINGER: [f64; 2] = [9.5, 13.5];
+/// The gap between a catch and the top of the board under it.
+const HOLD_GAP: f64 = 0.15;
+/// How far a finger's end is below the top of its board, as drawn. The
+/// lid bends by this much when it is closed, so that the finger presses on
+/// the board and the board does not rattle.
+const FINGER_PRESS: f64 = 0.1;
+/// How far a catch reaches from the USB wall over the DAC, its width, and
+/// its height. A catch is narrow because the wires are soldered to a row
+/// of holes along that end of the DAC, which starts 2 mm from each corner.
+const CATCH: [f64; 3] = [0.8, 1.2, 1.2];
+
+// Room to work in
+
+/// The room left between the ends of the RCA jacks and what holds the
+/// boards, for the wires and for fingers.
+const WORK: f64 = 3.0;
+/// The room between a jack's washer and the wall beside it, for the tool
+/// that turns the nut.
+const NUT_SIDE: f64 = 1.5;
+
+// The lid's lip and its snaps
+
+const LIP_T: f64 = 1.2;
+const LIP_H: f64 = 4.0;
+/// How far the lip's bottom edges lean in, to lead it into the base.
+const LIP_LEAN: f64 = 0.3;
+/// The gap between the lip and the walls. The fences leave the boards the
+/// same room.
+const LIP_GAP: f64 = 0.15;
+/// The lip stops this far short of the RCA wall, clear of the jacks' nuts.
+const LIP_SHORT: f64 = 5.0;
+/// The room between a jack's washer and the floor, the lid, and the lid's
+/// lip.
+const NUT_ROOM: f64 = 0.5;
+/// How far a snap's ridge stands out from the lip. Less the lip's gap, this
+/// is how far the ridge catches in its groove.
+const SNAP: f64 = 0.55;
+/// The height of the flat top of a ridge. Its sides slope at 45 degrees, so
+/// the lid goes on and comes off with the same push.
+const SNAP_FLAT: f64 = 0.6;
+/// A ridge's middle, below the lid's underside.
+const SNAP_DOWN: f64 = 2.4;
+/// A ridge's length, as a share of the side of the lip that it is on.
+const SNAP_SHARE: f64 = 0.5;
+/// A groove is this much longer than its ridge at each end, and this much
+/// taller above and below.
+const GROOVE_MORE: f64 = 0.15;
+
+// The notch to pry the lid off by
+
+const NOTCH_W: f64 = 8.0;
+/// Its height at the outside of the wall. Its floor slopes up into the wall
+/// at 45 degrees.
+const NOTCH_H: f64 = 1.0;
+/// Its middle's x. The USB port is on the other side of the wall's middle.
+const NOTCH_X: f64 = 7.0;
+
+// The name
+
+const FONT: &str = "Liberation Sans";
+const INLAY_D: f64 = 0.6;
+/// The lid's edge to the name, at least.
+const NAME_MARGIN: f64 = 3.5;
+/// A capital's height as a share of the font's em.
+const CAP_SHARE: f64 = 0.72;
+
+/// How far a tool reaches past what it cuts, and a part into what it's
+/// fused to, since brepkit refuses faces that only touch.
+const PAST: f64 = 0.5;
+
+/// The name, the colors, and the measures of the RCA jacks, which differ
+/// from one maker to the next.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Params {
+    /// The name on the lid. Left empty, the lid is plain.
+    pub name: String,
+    /// The height of the name's capitals, in mm. A name too long for the
+    /// lid at this height is made smaller to fit.
+    #[schemars(range(min = 3.0, max = 20.0))]
+    pub name_size: f64,
+    /// The case's color.
+    pub color: String,
+    /// The name's color.
+    pub name_color: String,
+    /// The hole an RCA jack's thread goes through, in mm across. The
+    /// jacks this was drawn for have a 7.7 mm thread. Their outer nylon
+    /// washer has a 9.6 mm shoulder, which is there to keep the jack off a
+    /// metal panel. In this plastic case the shoulder is not needed, so
+    /// the hole fits the thread, and that washer goes on shoulder out, or
+    /// is left off.
+    #[schemars(range(min = 4.0, max = 12.0))]
+    pub rca_hole: f64,
+    /// An RCA jack's nut, across its flats.
+    #[schemars(range(min = 6.0, max = 20.0))]
+    pub rca_nut: f64,
+    /// The widest washer on an RCA jack, in mm across.
+    #[schemars(range(min = 6.0, max = 25.0))]
+    pub rca_washer: f64,
+    /// From the left RCA jack's center to the right one's.
+    #[schemars(range(min = 8.0, max = 30.0))]
+    pub rca_pitch: f64,
+    /// How far an RCA jack reaches into the case from the inside of the
+    /// wall, with its solder tab bent as it will be. The jacks this was
+    /// drawn for are 17.5 mm from the start of their thread to the end of
+    /// their solder tab, of which a 1 mm washer and the wall take 2.6 mm.
+    #[schemars(range(min = 5.0, max = 30.0))]
+    pub rca_depth: f64,
+    /// The thickness of the ESP32-S3-Zero's board.
+    #[schemars(range(min = 0.6, max = 2.0))]
+    pub esp_thickness: f64,
+    /// The thickness of the DAC's board.
+    #[schemars(range(min = 0.6, max = 2.0))]
+    pub dac_thickness: f64,
+    /// The room around each board, between its fences. It is small
+    /// because the crush ribs take it all up, and the less they must take
+    /// up, the smaller they are.
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub board_clear: f64,
+}
+
+impl Default for Params {
+    fn default() -> Self {
+        Self {
+            name: "Sendspin".into(),
+            name_size: 8.0,
+            color: "dimgray".into(),
+            name_color: "white".into(),
+            rca_hole: 8.0,
+            rca_nut: 12.0,
+            rca_washer: 14.9,
+            rca_pitch: 18.0,
+            rca_depth: 14.9,
+            esp_thickness: 1.0,
+            dac_thickness: 1.65,
+            board_clear: 0.1,
+        }
+    }
+}
+
+/// A rectangle between two corners, given either way round.
+fn rect(a: DVec2, b: DVec2) -> Profile {
+    let (lo, hi) = (a.min(b), a.max(b));
+    Profile::polygon(&[lo, dvec2(hi.x, lo.y), hi, dvec2(lo.x, hi.y)])
+}
+
+/// A rectangle about a point, its corners rounded.
+fn rrect(at: DVec2, size: DVec2, r: f64) -> Profile {
+    Profile::rounded_rectangle(at, size, r)
+}
+
+/// A plan with its outward corners rounded, so that what is drawn up from
+/// it has no sharp upright edges.
+fn rounded(plan: &Profile) -> Result<Profile, Failed> {
+    plan.offset(-PLAN_ROUND)?.offset(PLAN_ROUND)
+}
+
+/// The plane at a height, to draw a plan on.
+fn level(z: f64) -> Plane {
+    Plane {
+        origin: z * DVec3::Z,
+        ..Plane::XY
+    }
+}
+
+/// The plane across the case at `y`. A profile's x on it is the case's x,
+/// and its y is the case's z. It is extruded toward the USB wall.
+fn across(y: f64) -> Plane {
+    Plane {
+        origin: y * DVec3::Y,
+        x: DVec3::X,
+        y: DVec3::Z,
+    }
+}
+
+/// The plane along the case at `x`. A profile's x on it is the case's y,
+/// and its y is the case's z.
+fn along(x: f64) -> Plane {
+    Plane {
+        origin: x * DVec3::X,
+        x: DVec3::Y,
+        y: DVec3::Z,
+    }
+}
+
+/// Where a board lies: the pocket between its fences, and its heights.
+#[derive(Debug, Clone, PartialEq)]
+struct Board {
+    /// The inside of the case's wall on the board's side.
+    x_case: f64,
+    /// The pocket's side toward that wall, and its side toward the middle
+    /// of the case. The DAC's pocket stands off the wall, to leave room for
+    /// the DAC's jack.
+    x_wall: f64,
+    x_mid: f64,
+    /// The pocket's far end. Its near end is the USB wall, at y = 0.
+    y_end: f64,
+    /// The heights of the board's underside and of its top.
+    z_under: f64,
+    z_top: f64,
+    /// The lid's finger on the board's far end: from where to where across
+    /// the case.
+    finger: [f64; 2],
+    /// Whether the board's near end is held by catches on the USB wall. The
+    /// ESP32's is held by its USB receptacle instead.
+    catches: bool,
+}
+
+impl Board {
+    /// +1 if the middle of the case is toward +x from the board, else -1.
+    fn inward(&self) -> f64 {
+        (self.x_mid - self.x_wall).signum()
+    }
+
+    fn center_x(&self) -> f64 {
+        (self.x_wall + self.x_mid) / 2.0
+    }
+
+    /// The fences round the pocket, seen from above. One stands beside the
+    /// board's inner edge at the USB wall, one wraps its inner far corner,
+    /// and one stands behind its far corner at the case's wall. Where the
+    /// pocket stands off the case's wall, a fence fills the space between
+    /// them at each end. The case's walls are the rest.
+    fn fences(&self) -> Result<Profile, Failed> {
+        let s = self.inward();
+        let (wall, mid, end) = (self.x_wall, self.x_mid, self.y_end);
+        let outside = mid + s * FENCE_T;
+        let case = self.x_case - s * PAST;
+        let mut all = rect(dvec2(mid, -PAST), dvec2(outside, FENCE_L))
+            .union(&rect(
+                dvec2(mid, end - FENCE_L),
+                dvec2(outside, end + FENCE_T),
+            ))?
+            .union(&rect(
+                dvec2(mid - s * FENCE_L, end),
+                dvec2(outside, end + FENCE_T),
+            ))?
+            .union(&rect(
+                dvec2(case, end),
+                dvec2(wall + s * FENCE_L, end + FENCE_T),
+            ))?;
+        if (wall - self.x_case).abs() > 1e-6 {
+            all = all
+                .union(&rect(dvec2(case, -PAST), dvec2(wall, FENCE_L)))?
+                .union(&rect(
+                    dvec2(case, end - FENCE_L),
+                    dvec2(wall, end + FENCE_T),
+                ))?;
+        }
+        rounded(&all)
+    }
+
+    /// Where the crush ribs stand, seen from above: for each, the middle of
+    /// its foot on its fence's face, and the way it points into the pocket.
+    fn ribs(&self) -> [(DVec2, DVec2); 4] {
+        let s = self.inward();
+        let (wall, mid, end) = (self.x_wall, self.x_mid, self.y_end);
+        let (aside, back) = (dvec2(-s, 0.0), dvec2(0.0, -1.0));
+        let from = RIB_FROM_CORNER;
+        [
+            (dvec2(mid, from), aside),
+            (dvec2(mid, end - from), aside),
+            (dvec2(mid - s * from, end), back),
+            (dvec2(wall + s * from, end), back),
+        ]
+    }
+
+    /// The ledges under the board's four corners, seen from above, with
+    /// the ground under the fences.
+    fn ledges(&self, clear: f64) -> Result<Profile, Failed> {
+        let s = self.inward();
+        let (wall, mid, end) = (self.x_wall, self.x_mid, self.y_end);
+        let grip = GRIP + clear;
+        let all = self
+            .fences()?
+            .union(&rect(dvec2(mid - s * grip, -PAST), dvec2(mid, grip)))?
+            .union(&rect(
+                dvec2(wall - s * PAST, -PAST),
+                dvec2(wall + s * grip, grip),
+            ))?
+            .union(&rect(dvec2(mid - s * grip, end - grip), dvec2(mid, end)))?
+            .union(&rect(
+                dvec2(wall - s * PAST, end - grip),
+                dvec2(wall + s * grip, end),
+            ))?;
+        rounded(&all)
+    }
+}
+
+/// The case's measures, worked out from its parameters.
+#[derive(Debug, Clone, PartialEq)]
+struct Case {
+    p: Params,
+    /// The cavity's width and length.
+    w: f64,
+    l: f64,
+    /// The top of the base's walls, which is the underside of the lid.
+    z_rim: f64,
+    /// The top of the lid.
+    z_top: f64,
+    /// The height of the RCA jacks' centers.
+    rca_z: f64,
+    /// The widest part of an RCA jack inside the case: its washer, or its
+    /// hexagonal nut across the corners.
+    wide: f64,
+    esp: Board,
+    dac: Board,
+    /// The name, where it goes on the lid, if there is one.
+    name: Option<Profile>,
+}
+
+impl Case {
+    fn new(p: &Params) -> Result<Self, Invalid> {
+        let wrong = |field: &str, why: &str| Invalid {
+            field: field.into(),
+            why: why.into(),
+        };
+        if p.rca_hole >= p.rca_nut {
+            return Err(wrong("rca_nut", "the nut must be wider than its hole"));
+        }
+        // A hexagonal nut, across its corners.
+        let wide = (p.rca_nut / 30f64.to_radians().cos()).max(p.rca_washer);
+        if p.rca_pitch < wide + 0.5 {
+            return Err(wrong("rca_pitch", "the jacks would touch each other"));
+        }
+        let c = p.board_clear;
+        // Between the boards is a fence for each. The DAC's jack is
+        // between its board and the case's wall.
+        let jack = DAC_JACK_SIDE + DAC_JACK_ROOM;
+        let boards = ESP[0] + DAC[0] + 4.0 * c + 2.0 * FENCE_T + 0.5 + jack;
+        // The S/PDIF jack reaches in from the side wall, and must stop
+        // short of the left jack, which reaches in from the RCA wall.
+        let jacks = p.rca_depth + NUT_SIDE + p.rca_hole / 2.0 + p.rca_pitch + wide / 2.0 + NUT_SIDE;
+        let w = boards.max(p.rca_pitch + wide + 2.0 * NUT_SIDE).max(jacks);
+        // Behind each board is its finger. The left and right jacks are
+        // behind the longer board's finger, and the S/PDIF jack's washer
+        // is behind the ESP32's.
+        let behind = c + FINGER[1] - FINGER_ON + WORK;
+        let l = (ESP[1].max(DAC[1]) + c + behind + p.rca_depth)
+            .max(ESP[1] + c + behind + wide + NUT_ROOM + NUT_SIDE);
+        let rca_z = FLOOR + wide / 2.0 + NUT_ROOM;
+        let z_rim = rca_z + wide / 2.0 + NUT_ROOM;
+        // As high as the boards may sit: the USB receptacle's hole must
+        // stay below the wall's top, and the DAC's jack below the lid's
+        // lip, which it is under.
+        let usb_most = z_rim
+            - 0.8
+            - SMALL_CHAMFER
+            - USB_CLEAR
+            - USB_SHELL[1] / 2.0
+            - USB_ABOVE_BOARD
+            - p.esp_thickness;
+        let jack_most = z_rim - LIP_H - 0.3 - DAC_JACK_H - p.dac_thickness;
+        let standoff = STANDOFF.min(usb_most - FLOOR).min(jack_most - FLOOR);
+        if standoff < STANDOFF_LEAST {
+            return Err(wrong(
+                "rca_washer",
+                "a case this low has no room for the boards and their connectors",
+            ));
+        }
+        let board = |side: f64, size: [f64; 2], thickness: f64, off: f64, finger: [f64; 2]| {
+            let x_case = side * w / 2.0;
+            let x_wall = x_case - side * off;
+            let finger = finger.map(|from_wall| x_wall - side * from_wall);
+            Board {
+                x_case,
+                x_wall,
+                x_mid: x_wall - side * (size[0] + 2.0 * c),
+                y_end: size[1] + 2.0 * c,
+                z_under: FLOOR + standoff,
+                z_top: FLOOR + standoff + thickness,
+                finger: [finger[0].min(finger[1]), finger[0].max(finger[1])],
+                catches: off > 0.0,
+            }
+        };
+        let esp = board(-1.0, ESP, p.esp_thickness, 0.0, ESP_FINGER);
+        let dac = board(1.0, DAC, p.dac_thickness, jack, DAC_FINGER);
+        let z_top = z_rim + LID_T;
+        let mut case = Self {
+            p: p.clone(),
+            w,
+            l,
+            z_rim,
+            z_top,
+            rca_z,
+            wide,
+            esp,
+            dac,
+            name: None,
+        };
+        case.name = case.set_name()?;
+        Ok(case)
+    }
+
+    /// The outside of the case, seen from above: its middle and its size.
+    fn outline(&self) -> (DVec2, DVec2) {
+        (
+            dvec2(0.0, self.l / 2.0),
+            dvec2(self.w + 2.0 * WALL, self.l + 2.0 * WALL),
+        )
+    }
+
+    /// The name, set in the middle of the lid, to read with the RCA jacks
+    /// at the back. It is made smaller if it is too wide for the lid.
+    fn set_name(&self) -> Result<Option<Profile>, Invalid> {
+        let line = self.p.name.trim();
+        if line.is_empty() {
+            return Ok(None);
+        }
+        let set =
+            text(line, self.p.name_size / CAP_SHARE, FONT, FontStyle::Bold).map_err(|why| {
+                Invalid {
+                    field: "name".into(),
+                    why,
+                }
+            })?;
+        let [lo, hi] = set.bounds();
+        let (middle, size) = self.outline();
+        let room = size - DVec2::splat(2.0 * NAME_MARGIN);
+        let by = (room / (hi - lo)).min_element().min(1.0);
+        Ok(Some(
+            set.moved(-(lo + hi) / 2.0)
+                .scaled(DVec2::splat(by))
+                .moved(middle),
+        ))
+    }
+
+    /// The centers of the left and right RCA jacks, across the case. They
+    /// are as far from the S/PDIF jack's side as they can be.
+    fn rca_xs(&self) -> [f64; 2] {
+        let right = self.w / 2.0 - self.wide / 2.0 - NUT_SIDE;
+        [right - self.p.rca_pitch, right]
+    }
+
+    /// The center of the S/PDIF jack, along the case. It is as near the
+    /// RCA wall as it can be, so that the lid's lip beside it is long.
+    fn spdif_y(&self) -> f64 {
+        self.l - self.wide / 2.0 - NUT_SIDE
+    }
+
+    /// Where the lid's lip ends along the side wall on `side`, which is -1
+    /// for the S/PDIF jack's side and +1 for the other. The lip stops short
+    /// of the nuts of the jacks.
+    fn lip_end(&self, side: f64) -> f64 {
+        if side < 0.0 {
+            self.spdif_y() - self.wide / 2.0 - NUT_ROOM
+        } else {
+            self.l - LIP_SHORT
+        }
+    }
+
+    /// The center of the USB receptacle: its x and its z.
+    fn usb(&self) -> DVec2 {
+        dvec2(self.esp.center_x(), self.esp.z_top + USB_ABOVE_BOARD)
+    }
+
+    /// The ends of the ridge of the snap on `side`, along the case.
+    fn snap_y(&self, side: f64) -> [f64; 2] {
+        let lip = self.lip_end(side) - LIP_GAP;
+        let middle = LIP_GAP + lip / 2.0;
+        [
+            middle - SNAP_SHARE * lip / 2.0,
+            middle + SNAP_SHARE * lip / 2.0,
+        ]
+    }
+
+    fn said(&self) -> String {
+        let (_, size) = self.outline();
+        format!("{:.1} x {:.1} x {:.1} mm", size.x, size.y, self.z_top)
+    }
+}
+
+/// One drawing of the case.
+struct Drawing<'a> {
+    of: &'a Case,
+    draw: &'a Draw,
+}
+
+impl Drawing<'_> {
+    /// A hole of this shape through a wall, from `y0` to `y1`. `across`
+    /// makes the plane the shape is drawn on at each depth: `across` for a
+    /// wall that stands across the case, or `along` for a side wall, where
+    /// the depths are x. Each of the hole's mouths is chamfered, if `both`,
+    /// or only the one at `y0`.
+    fn through(
+        &self,
+        shape: &Profile,
+        across: fn(f64) -> Plane,
+        y0: f64,
+        y1: f64,
+        both: bool,
+    ) -> Result<Solid, Failed> {
+        let k = SMALL_CHAMFER;
+        let toward = (y1 - y0).signum();
+        // Each cone goes on past its wall's face, so that no face of the
+        // tool lies in that face.
+        let wide = shape.offset(k + PAST)?;
+        let mut sections = vec![
+            wide.clone().on(across(y0 - toward * PAST)),
+            shape.clone().on(across(y0 + toward * k)),
+        ];
+        if both {
+            sections.push(shape.clone().on(across(y1 - toward * k)));
+            sections.push(wide.on(across(y1 + toward * PAST)));
+        } else {
+            sections.push(shape.clone().on(across(y1)));
+        }
+        self.draw.loft(&sections)
+    }
+
+    /// A snap's ridge, or the groove for it if `more` is not zero: a flat
+    /// with four sloping sides, standing out from the plane along the case
+    /// at `x` toward the wall on `side`. It starts `PAST` behind that plane.
+    fn snap(&self, x: f64, side: f64, height: f64, more: f64) -> Result<Solid, Failed> {
+        let [y0, y1] = self.of.snap_y(side);
+        let z = self.of.z_rim - SNAP_DOWN;
+        let section = |out: f64| {
+            // The sides slope at 45 degrees, so the ridge is as much
+            // smaller all round as it is further out.
+            let grow = height - out + more;
+            rect(
+                dvec2(y0 - grow, z - SNAP_FLAT / 2.0 - grow),
+                dvec2(y1 + grow, z + SNAP_FLAT / 2.0 + grow),
+            )
+            .on(along(x + side * out))
+        };
+        self.draw.loft(&[section(-PAST), section(height)])
+    }
+
+    // The base
+
+    /// A board's ledges, fences and crush ribs, to stand on the floor.
+    fn cradle(&self, board: &Board) -> Result<Vec<Solid>, Failed> {
+        let z0 = FLOOR - PAST;
+        let top = board.z_top - FENCE_BELOW;
+        let ledges = board.ledges(self.of.p.board_clear)?;
+        let mut parts = vec![
+            self.draw.up(&ledges, z0, board.z_under - z0)?,
+            self.draw.up(&board.fences()?, z0, top - z0)?,
+        ];
+        // A rib stands out by the room the board has on both sides and by
+        // what the board squashes, since it pushes the board all the way
+        // to the other side.
+        let proud = 2.0 * self.of.p.board_clear + CRUSH;
+        for (at, toward) in board.ribs() {
+            let along = toward.perp() * RIB_W / 2.0;
+            let section = |z: f64, proud: f64| {
+                let foot = [at - toward * PAST, at, at + toward * proud];
+                let plan = [
+                    foot[0] - along,
+                    foot[0] + along,
+                    foot[1] + along,
+                    foot[2],
+                    foot[1] - along,
+                ];
+                Profile::polygon_wound(&plan).0.on(level(z))
+            };
+            // The top's point stands a little off the fence's face, since a
+            // section with three points in a line can't be lofted, and one
+            // nearly so leaves faces too small to print. The rib
+            // starts lower than its fence and ends lower, since brepkit
+            // refuses to fuse solids whose ends are level.
+            let (low, high) = (z0 - 0.2, top - 0.1);
+            parts.push(self.draw.loft(&[
+                section(low, proud),
+                section(high - RIB_LEAD, proud),
+                section(high, 0.1),
+            ])?);
+        }
+        Ok(parts)
+    }
+
+    /// The catches on the USB wall over the near corners of a board that
+    /// has them.
+    fn catches(&self, board: &Board) -> Result<Vec<Solid>, Failed> {
+        if !board.catches {
+            return Ok(Vec::new());
+        }
+        let s = board.inward();
+        let z = board.z_top + HOLD_GAP;
+        let [reach, width, height] = CATCH;
+        let corners = [
+            [board.x_wall - s * PAST, board.x_wall + s * width],
+            [board.x_mid - s * (width + 0.2), board.x_mid - s * 0.2],
+        ];
+        corners
+            .into_iter()
+            .map(|[a, b]| {
+                self.block(
+                    dvec3(a.min(b), -PAST, z),
+                    dvec3(a.max(b), reach, z + height),
+                )
+            })
+            .collect()
+    }
+
+    /// The hole in the USB wall that the USB receptacle sits in.
+    fn usb_opening(&self) -> Result<Solid, Failed> {
+        let shell = DVec2::from(USB_SHELL) + DVec2::splat(2.0 * USB_CLEAR);
+        let hole = rrect(self.of.usb(), shell, shell.y / 2.0 - 0.1);
+        self.through(&hole, across, -WALL, 0.0, true)
+    }
+
+    /// The notch in the top of the USB wall. Its floor slopes up into the
+    /// wall, to lead a blade under the lid.
+    fn notch(&self) -> Result<Solid, Failed> {
+        let z = self.of.z_rim;
+        let section = |y: f64| {
+            // How far into the wall this section is.
+            let into = y + WALL;
+            rect(
+                dvec2(NOTCH_X - NOTCH_W / 2.0 + into, z - NOTCH_H + into),
+                dvec2(NOTCH_X + NOTCH_W / 2.0 - into, z + PAST),
+            )
+            .on(across(y))
+        };
+        self.draw
+            .loft(&[section(-WALL - PAST), section(-WALL + NOTCH_H)])
+    }
+
+    fn base(&self) -> Result<Solid, Failed> {
+        let of = self.of;
+        let (middle, size) = of.outline();
+        let shell = self
+            .draw
+            .up(&rrect(middle, size, CORNER_R), 0.0, of.z_rim)?
+            .chamfer(EDGE_CHAMFER, |edge| flat_at(edge, 0.0))?
+            .chamfer(SMALL_CHAMFER, |edge| flat_at(edge, of.z_rim))?;
+        // The cavity, its mouth widened to lead the lid's lip in.
+        let cavity = rrect(middle, dvec2(of.w, of.l), CAVITY_R);
+        let hollow = self.draw.loft(&[
+            cavity.clone().on(level(FLOOR)),
+            cavity.clone().on(level(of.z_rim - LEAD_IN)),
+            cavity.offset(LEAD_IN)?.on(level(of.z_rim)),
+        ])?;
+        let mut body = vec![shell.cut(&hollow)?];
+        let mut cuts = vec![self.usb_opening()?];
+        for board in [&of.esp, &of.dac] {
+            body.extend(self.cradle(board)?);
+            body.extend(self.catches(board)?);
+        }
+        cuts.push(self.notch()?);
+        for x in of.rca_xs() {
+            let hole = Profile::circle(dvec2(x, of.rca_z), of.p.rca_hole / 2.0);
+            cuts.push(self.through(&hole, across, of.l, of.l + WALL, true)?);
+        }
+        let hole = Profile::circle(dvec2(of.spdif_y(), of.rca_z), of.p.rca_hole / 2.0);
+        let side = -of.w / 2.0;
+        cuts.push(self.through(&hole, along, side, side - WALL, true)?);
+        for side in [-1.0, 1.0] {
+            cuts.push(self.snap(side * of.w / 2.0, side, SNAP, GROOVE_MORE)?);
+        }
+        self.draw.fuse(&body)?.cut_all(&cuts)
+    }
+
+    // The lid
+
+    /// The lip, seen from above: along the USB wall and both side walls,
+    /// its ends and corners rounded. It leaves a gap over the USB
+    /// receptacle, if that stands higher than the lip's bottom, and ends
+    /// sooner on the S/PDIF jack's side than on the other.
+    fn lip(&self) -> Result<Profile, Failed> {
+        let of = self.of;
+        let middle = dvec2(0.0, of.l / 2.0);
+        let outer = dvec2(of.w, of.l) - DVec2::splat(2.0 * LIP_GAP);
+        let inner = outer - DVec2::splat(2.0 * LIP_T);
+        // Wider than the lean of the lip's bottom edges, so that the lean
+        // leaves each rounded corner an arc.
+        let r = LIP_LEAN + 0.2;
+        let mut lip = rrect(middle, outer, r)
+            .difference(&rrect(middle, inner, r))?
+            .difference(&rect(
+                dvec2(-of.w, of.lip_end(1.0)),
+                dvec2(of.w, of.l + PAST),
+            ))?
+            .difference(&rect(
+                dvec2(-of.w, of.lip_end(-1.0)),
+                dvec2(0.0, of.l + PAST),
+            ))?;
+        let usb = of.usb();
+        if usb.y + USB_SHELL[1] / 2.0 + USB_CLEAR + 0.3 > of.z_rim - LIP_H {
+            let gap = USB_SHELL[0] / 2.0 + USB_CLEAR + 1.0;
+            lip = lip.difference(&rect(
+                dvec2(usb.x - gap, -PAST),
+                dvec2(usb.x + gap, LIP_GAP + LIP_T + PAST),
+            ))?;
+        }
+        lip.offset(-r)?.offset(r)
+    }
+
+    fn lid(&self) -> Result<Solid, Failed> {
+        let of = self.of;
+        let (middle, size) = of.outline();
+        let plate = self
+            .draw
+            .up(&rrect(middle, size, CORNER_R), of.z_rim, LID_T)?
+            .chamfer(EDGE_CHAMFER, |edge| flat_at(edge, of.z_top))?
+            .chamfer(SMALL_CHAMFER, |edge| flat_at(edge, of.z_rim))?;
+        let lip = self.lip()?;
+        // The lip's bottom edges lean in, to lead it into the base.
+        let z_lean = of.z_rim - LIP_H + LIP_LEAN;
+        let mut parts = vec![
+            plate,
+            self.draw.up(&lip, z_lean, of.z_rim + PAST - z_lean)?,
+            self.draw.taper(&lip.on(level(z_lean)), -LIP_LEAN, 45.0)?,
+        ];
+        for side in [-1.0, 1.0] {
+            parts.push(self.snap(side * (of.w / 2.0 - LIP_GAP), side, SNAP, 0.0)?);
+        }
+        // The fingers, their ends' edges leaning in as the lip's do.
+        for board in [&of.esp, &of.dac] {
+            let [x0, x1] = board.finger;
+            let y0 = board.y_end - of.p.board_clear - FINGER_ON;
+            let plan = rrect(
+                dvec2((x0 + x1) / 2.0, y0 + FINGER[1] / 2.0),
+                dvec2(x1 - x0, FINGER[1]),
+                FINGER_R,
+            );
+            let z = board.z_top - FINGER_PRESS + LIP_LEAN;
+            parts.push(self.draw.up(&plan, z, of.z_rim + PAST - z)?);
+            parts.push(self.draw.taper(&plan.on(level(z)), -LIP_LEAN, 45.0)?);
+        }
+        let lid = self.draw.fuse(&parts)?;
+        match self.name()? {
+            Some(name) => lid.cut(&name),
+            None => Ok(lid),
+        }
+    }
+
+    /// The name, flush in the lid's top.
+    fn name(&self) -> Result<Option<Solid>, Failed> {
+        let Some(name) = &self.of.name else {
+            return Ok(None);
+        };
+        let inlay = self.draw.up(name, self.of.z_top - INLAY_D, INLAY_D)?;
+        Ok(Some(inlay))
+    }
+
+    // For reference
+
+    /// A box, corner to corner.
+    fn block(&self, lo: DVec3, hi: DVec3) -> Result<Solid, Failed> {
+        self.draw.block(lo, hi)
+    }
+
+    /// A board lying in its pocket, with the connector that stands on it:
+    /// a block from `lo` to `hi`. A corner's x is measured from the board's
+    /// edge at the case's wall toward the middle of the case, its y from
+    /// the board's end at the USB wall, and its z from the board's top.
+    fn board(&self, board: &Board, size: [f64; 2], lo: DVec3, hi: DVec3) -> Result<Solid, Failed> {
+        let c = self.of.p.board_clear;
+        let s = board.inward();
+        let edge = board.x_wall + s * c;
+        let block = |lo: DVec3, hi: DVec3| {
+            let (a, b) = (edge + s * lo.x, edge + s * hi.x);
+            self.block(
+                dvec3(a.min(b), c + lo.y, lo.z),
+                dvec3(a.max(b), c + hi.y, hi.z),
+            )
+        };
+        let pcb = block(
+            dvec3(0.0, 0.0, board.z_under),
+            dvec3(size[0], size[1], board.z_top),
+        )?;
+        let up = board.z_top * DVec3::Z;
+        pcb.fuse(&block(lo + up - 0.1 * DVec3::Z, hi + up)?)
+    }
+
+    /// An RCA jack in its hole: its barrel and a washer outside the wall,
+    /// its thread through it, and a washer, its nut and its solder tab
+    /// inside. `wall` makes the
+    /// plane the jack is drawn on, as for `through`, and `at` is the jack's
+    /// center on that plane. `inside` is the wall's inner face, and `out`
+    /// is +1 or -1, the way from there out of the case.
+    fn rca(
+        &self,
+        wall: fn(f64) -> Plane,
+        at: DVec2,
+        inside: f64,
+        out: f64,
+    ) -> Result<Solid, Failed> {
+        let p = &self.of.p;
+        let rod = |d: f64, from: f64, to: f64| {
+            let (a, b) = (inside + out * from, inside + out * to);
+            // A profile is extruded along its plane's x cross y, so it is
+            // drawn at whichever end that leads away from.
+            let plane = wall(0.0);
+            let forward = plane.x.cross(plane.y).element_sum() > 0.0;
+            let start = if forward { a.min(b) } else { a.max(b) };
+            let round = Profile::circle(at, d / 2.0);
+            self.draw.extrude(&round.on(wall(start)), (b - a).abs())
+        };
+        self.draw.fuse(&[
+            rod(8.3, WALL + 0.9, WALL + 10.0)?,
+            rod(p.rca_washer, WALL, WALL + 1.0)?,
+            rod(p.rca_hole - 0.3, -p.rca_depth, WALL + 0.1)?,
+            rod(p.rca_washer, -1.0, 0.0)?,
+            rod(p.rca_nut, -3.0, -0.9)?,
+        ])
+    }
+
+    /// What goes in the case: the two boards and the three jacks.
+    fn bought(&self) -> Result<Vec<Piece>, Failed> {
+        let of = self.of;
+        let piece = |solid: Solid, name: &str, parent: &str, color: &str| {
+            Piece::builder()
+                .solid(solid)
+                .name(name)
+                .parent(parent)
+                .color(color)
+                .build()
+        };
+        let usb = (ESP[0] - USB_SHELL[0]) / 2.0;
+        let usb_top = USB_ABOVE_BOARD + USB_SHELL[1] / 2.0;
+        let jack_end = DAC[1] - DAC_JACK_FROM_END;
+        let mut pieces = vec![
+            piece(
+                self.board(
+                    &of.esp,
+                    ESP,
+                    dvec3(usb, -USB_OVERHANG, 0.0),
+                    dvec3(usb + USB_SHELL[0], 6.0, usb_top),
+                )?,
+                "ESP32-S3-Zero",
+                "boards",
+                "seagreen",
+            ),
+            piece(
+                self.board(
+                    &of.dac,
+                    DAC,
+                    dvec3(-DAC_JACK_SIDE, jack_end - DAC_JACK[1], 0.0),
+                    dvec3(DAC_JACK[0] - DAC_JACK_SIDE, jack_end, DAC_JACK_H),
+                )?,
+                "PCM5102A",
+                "boards",
+                "purple",
+            ),
+        ];
+        let jacks = [("left", "white"), ("right", "red")];
+        for (x, (name, color)) in of.rca_xs().into_iter().zip(jacks) {
+            let jack = self.rca(across, dvec2(x, of.rca_z), of.l, 1.0)?;
+            pieces.push(piece(jack, name, "jacks", color));
+        }
+        let spdif = self.rca(along, dvec2(of.spdif_y(), of.rca_z), -of.w / 2.0, -1.0)?;
+        pieces.push(piece(spdif, "S/PDIF", "jacks", "orange"));
+        Ok(pieces)
+    }
+}
+
+/// Whether an edge lies flat at this height.
+fn flat_at(edge: &crate::Edge, z: f64) -> bool {
+    let at = |p: DVec3| (p.z - z).abs() < 1e-6;
+    at(edge.middle) && edge.ends.into_iter().all(at)
+}
+
+pub struct SendspinAudio;
+
+impl Project for SendspinAudio {
+    type Params = Params;
+
+    fn name(&self) -> &'static str {
+        "sendspin-audio"
+    }
+
+    fn description(&self) -> &'static str {
+        "A snap-together case for an ESP32-S3-Zero, a PCM5102A DAC and three RCA jacks"
+    }
+
+    fn design(&self, params: &Params, _printer: &Printer) -> Result<Design, Invalid> {
+        let of = Rc::new(Case::new(params)?);
+        let said = of.said();
+        let (base, lid, shown) = (of.clone(), of.clone(), of.clone());
+        let (color, name_color) = (params.color.clone(), params.name_color.clone());
+        let base_color = color.clone();
+        // Inside the case, between the floor and the lid.
+        let (z_in, z_rim) = (FLOOR + 0.1, of.z_rim);
+        let inside = move |found: &Finding| found.kind == Kind::Sharp && found.high > z_in;
+        Ok(Design {
+            objects: vec![
+                Object {
+                    name: "base".into(),
+                    description: format!(
+                        "The tray the boards lie in, with the USB opening and the RCA jacks' \
+                         holes. With its lid, the case is {said}"
+                    ),
+                    draw: Box::new(move |draw| {
+                        let solid = Drawing { of: &base, draw }.base()?;
+                        Ok(vec![
+                            Piece::builder()
+                                .solid(solid)
+                                .name("base")
+                                .color(&base_color)
+                                .build(),
+                        ])
+                    }),
+                    count: 1,
+                    settings: OrcaSettings::default(),
+                    tuning: Vec::new(),
+                    skip_audit: vec![
+                        Skip::new(
+                            "The ledges, fences, ribs and catches that hold the boards are inside \
+                             the case, and a chamfer would take away what little of a board they \
+                             hold",
+                            move |found, _| {
+                                inside(found) && found.high < z_rim - LIP_H && found.at.y > 0.0
+                            },
+                        ),
+                        Skip::new(
+                            "The ends of the notch are 1 mm long, and the lid's edge lies over \
+                             them when the case is closed",
+                            move |found, _| {
+                                found.kind == Kind::Sharp
+                                    && found.at.y < 0.0
+                                    && (found.at.x - NOTCH_X).abs() < NOTCH_W / 2.0
+                                    && found.low > z_rim - 0.1
+                            },
+                        ),
+                    ],
+                },
+                Object {
+                    name: "lid".into(),
+                    description: "Snaps onto the base, top down on the bed, the name inlaid in \
+                                  its top"
+                        .into(),
+                    draw: Box::new(move |draw| {
+                        let drawing = Drawing { of: &lid, draw };
+                        // Top down, and back over the middle of the bed.
+                        let top_down = Placement::moved(dvec3(0.0, lid.l, lid.z_top))
+                            * Placement::turned(DVec3::X, 180.0);
+                        let mut pieces = vec![
+                            Piece::builder()
+                                .solid(drawing.lid()?)
+                                .name("lid")
+                                .parent("lid")
+                                .color(&color)
+                                .place(top_down)
+                                .build(),
+                        ];
+                        if let Some(name) = drawing.name()? {
+                            pieces.push(
+                                Piece::builder()
+                                    .solid(name)
+                                    .name("name")
+                                    .parent("lid")
+                                    .color(&name_color)
+                                    .place(top_down)
+                                    .several(true)
+                                    .build(),
+                            );
+                        }
+                        Ok(pieces)
+                    }),
+                    count: 1,
+                    settings: OrcaSettings::default(),
+                    tuning: Vec::new(),
+                    skip_audit: Vec::new(),
+                },
+            ],
+            views: vec![View {
+                name: "assembly".into(),
+                description: "The case closed, with the boards and the RCA jacks in it".into(),
+                uses: vec!["base".into(), "lid".into()],
+                arrange: Box::new(move |draw, objects| {
+                    let mut pieces = objects["base"].clone();
+                    pieces.extend(objects["lid"].iter().cloned());
+                    pieces.extend(Drawing { of: &shown, draw }.bought()?);
+                    Ok(pieces)
+                }),
+            }],
+            plates: vec![vec!["base".into(), "lid".into()]],
+            ..Design::default()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn design(params: Value) -> Result<Design, Invalid> {
+        crate::DynProject::design(&SendspinAudio, &params, &Printer::u1())
+    }
+
+    #[test]
+    fn the_case_is_as_wide_as_two_jacks_reach_and_as_long_as_the_dac_and_a_jack() {
+        let case = Case::new(&Params::default()).unwrap();
+        assert!((case.w - 47.35).abs() < 1e-9, "{}", case.w);
+        assert!((case.l - 52.6).abs() < 1e-9, "{}", case.l);
+        // The S/PDIF jack stops short of the left jack.
+        let tip = -case.w / 2.0 + case.p.rca_depth;
+        assert!(tip < case.rca_xs()[0] - case.p.rca_hole / 2.0);
+        // The S/PDIF jack's washer is behind the ESP32's finger, and the
+        // lid's lip ends before the washer.
+        assert!(case.lip_end(-1.0) > case.esp.y_end + 2.0);
+        // The boards' pockets don't reach each other's fences.
+        assert!(case.esp.x_mid + FENCE_T < case.dac.x_mid - FENCE_T);
+    }
+
+    #[test]
+    fn a_long_name_is_made_to_fit_and_an_empty_one_is_left_out() {
+        let case = Case::new(&Params {
+            name: "A very long name indeed".into(),
+            ..Params::default()
+        })
+        .unwrap();
+        let [lo, hi] = case.name.as_ref().unwrap().bounds();
+        let (_, size) = case.outline();
+        assert!(hi.x - lo.x <= size.x - 2.0 * NAME_MARGIN + 1e-6);
+        let plain = Case::new(&Params {
+            name: " ".into(),
+            ..Params::default()
+        })
+        .unwrap();
+        assert_eq!(plain.name, None);
+    }
+
+    #[test]
+    fn jacks_that_do_not_fit_name_their_parameter() {
+        let wrong = design(json!({"rca_pitch": 10})).err().unwrap();
+        assert_eq!(wrong.field, "rca_pitch");
+        let wrong = design(json!({"rca_hole": 12, "rca_nut": 11}))
+            .err()
+            .unwrap();
+        assert_eq!(wrong.field, "rca_nut");
+    }
+}

@@ -13,6 +13,7 @@ pub mod magic_octagon;
 pub mod magic_octagon_rotating;
 pub mod paper_s3_wallplate;
 pub mod party_sign;
+pub mod sendspin_audio;
 pub mod set_box;
 pub mod sunlight_lamp_mount;
 pub mod the_crew;
