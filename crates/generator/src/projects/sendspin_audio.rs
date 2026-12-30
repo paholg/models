@@ -39,7 +39,7 @@ use serde::Deserialize;
 
 use crate::{
     Design, Draw, Failed, Finding, FontStyle, Invalid, Kind, Object, OrcaSettings, Piece,
-    Placement, Plane, Printer, Profile, Project, Skip, Solid, View, text,
+    Placement, Plane, Printer, Profile, Project, Skip, Solid, View, text_on_line,
 };
 
 // The case
@@ -228,18 +228,22 @@ const INLAY_D: f64 = 0.6;
 const NAME_MARGIN: f64 = 3.5;
 /// A capital's height as a share of the font's em.
 const CAP_SHARE: f64 = 0.72;
+/// From one line of a name to the next, as a share of the font's em.
+const LINE_SHARE: f64 = 1.1;
 
 /// How far a tool reaches past what it cuts, and a part into what it's
 /// fused to, since brepkit refuses faces that only touch.
 const PAST: f64 = 0.5;
 
-/// The name, the colors, and the measures of the RCA jacks, which differ
+/// The names, the colors, and the measures of the RCA jacks, which differ
 /// from one maker to the next.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Params {
-    /// The name on the lid. Left empty, the lid is plain.
-    pub name: String,
+    /// The names on the lids. A base and a lid are made for each name. A lid
+    /// whose name is empty is plain. A line break in a name starts a new line
+    /// on the lid.
+    pub names: Vec<String>,
     /// The height of the name's capitals, in mm. A name too long for the
     /// lid at this height is made smaller to fit.
     #[schemars(range(min = 3.0, max = 20.0))]
@@ -287,7 +291,7 @@ pub struct Params {
 impl Default for Params {
     fn default() -> Self {
         Self {
-            name: "Sendspin".into(),
+            names: vec!["Sendspin".into()],
             name_size: 8.0,
             color: "dimgray".into(),
             name_color: "white".into(),
@@ -513,8 +517,6 @@ struct Case {
     wide: f64,
     esp: Board,
     dac: Board,
-    /// The name, where it goes on the lid, if there is one.
-    name: Option<Profile>,
 }
 
 impl Case {
@@ -582,7 +584,7 @@ impl Case {
         let esp = board(-1.0, ESP, p.esp_thickness, 0.0);
         let dac = board(1.0, DAC, p.dac_thickness, jack);
         let z_top = z_rim + LID_T;
-        let mut case = Self {
+        Ok(Self {
             p: p.clone(),
             w,
             l,
@@ -592,10 +594,7 @@ impl Case {
             wide,
             esp,
             dac,
-            name: None,
-        };
-        case.name = case.set_name()?;
-        Ok(case)
+        })
     }
 
     /// The outside of the case, seen from above: its middle and its size.
@@ -606,20 +605,30 @@ impl Case {
         )
     }
 
-    /// The name, set in the middle of the lid, to read with the RCA jacks
-    /// at the back. It is made smaller if it is too wide for the lid.
-    fn set_name(&self) -> Result<Option<Profile>, Invalid> {
-        let line = self.p.name.trim();
-        if line.is_empty() {
-            return Ok(None);
+    /// A name, set in the middle of the lid, to read with the RCA jacks at
+    /// the back. It is made smaller if it is too big for the lid.
+    fn set_name(&self, name: &str) -> Result<Option<Profile>, Invalid> {
+        let em = self.p.name_size / CAP_SHARE;
+        let mut set: Option<Profile> = None;
+        for (k, line) in name.trim().lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let wrong = |why| Invalid {
+                field: "names".into(),
+                why,
+            };
+            let line = text_on_line(line.trim(), em, FONT, FontStyle::Bold)
+                .map_err(wrong)?
+                .moved(dvec2(0.0, -LINE_SHARE * em * k as f64));
+            set = Some(match set {
+                Some(above) => above.union(&line).map_err(|e| wrong(e.to_string()))?,
+                None => line,
+            });
         }
-        let set =
-            text(line, self.p.name_size / CAP_SHARE, FONT, FontStyle::Bold).map_err(|why| {
-                Invalid {
-                    field: "name".into(),
-                    why,
-                }
-            })?;
+        let Some(set) = set else {
+            return Ok(None);
+        };
         let [lo, hi] = set.bounds();
         let (middle, size) = self.outline();
         let room = size - DVec2::splat(2.0 * NAME_MARGIN);
@@ -969,7 +978,8 @@ impl Drawing<'_> {
         lip.offset(-r)?.offset(r)
     }
 
-    fn lid(&self) -> Result<Solid, Failed> {
+    /// The lid, with a name cut into its top if it has one.
+    fn lid(&self, name: Option<&Profile>) -> Result<Solid, Failed> {
         let of = self.of;
         let (middle, size) = of.outline();
         let plate = self
@@ -1011,19 +1021,15 @@ impl Drawing<'_> {
             }
         }
         let lid = self.draw.fuse(&parts)?;
-        match self.name()? {
-            Some(name) => lid.cut(&name),
+        match name {
+            Some(name) => lid.cut(&self.inlay(name)?),
             None => Ok(lid),
         }
     }
 
-    /// The name, flush in the lid's top.
-    fn name(&self) -> Result<Option<Solid>, Failed> {
-        let Some(name) = &self.of.name else {
-            return Ok(None);
-        };
-        let inlay = self.draw.up(name, self.of.z_top - INLAY_D, INLAY_D)?;
-        Ok(Some(inlay))
+    /// A name, flush in the lid's top.
+    fn inlay(&self, name: &Profile) -> Result<Solid, Failed> {
+        self.draw.up(name, self.of.z_top - INLAY_D, INLAY_D)
     }
 
     // For reference
@@ -1160,122 +1166,148 @@ impl Project for SendspinAudio {
     }
 
     fn design(&self, params: &Params, _printer: &Printer) -> Result<Design, Invalid> {
+        let count = u32::try_from(params.names.len()).unwrap_or(0);
+        if count == 0 {
+            return Err(Invalid {
+                field: "names".into(),
+                why: "there must be at least one name, which may be empty".into(),
+            });
+        }
         let of = Rc::new(Case::new(params)?);
         let said = of.said();
-        let (base, lid, shown) = (of.clone(), of.clone(), of.clone());
+        let (base, shown) = (of.clone(), of.clone());
         let (color, name_color) = (params.color.clone(), params.name_color.clone());
         let base_color = color.clone();
         // Inside the case, between the floor and the lid.
         let (z_in, z_rim) = (FLOOR + 0.1, of.z_rim);
         let (half_w, l) = (of.w / 2.0, of.l);
         let inside = move |found: &Finding| found.kind == Kind::Sharp && found.high > z_in;
-        Ok(Design {
-            objects: vec![
-                Object {
-                    name: "base".into(),
-                    description: format!(
-                        "The tray the boards lie in, with the USB opening and the RCA jacks' \
-                         holes. With its lid, the case is {said}"
-                    ),
-                    draw: Box::new(move |draw| {
-                        let solid = Drawing { of: &base, draw }.base()?;
-                        Ok(vec![
+        // One lid is just "lid". Several are numbered rather than called by
+        // their names, which can repeat, or have what a file's name can't.
+        let lid_names: Vec<String> = match params.names.len() {
+            1 => vec!["lid".into()],
+            n => (1..=n).map(|k| format!("lid-{k}")).collect(),
+        };
+        let mut lids = Vec::new();
+        for (name, line) in lid_names.iter().zip(&params.names) {
+            let set = of.set_name(line)?;
+            let description = match &set {
+                Some(_) => format!(
+                    "Snaps onto the base, top down on the bed, {:?} inlaid in its top",
+                    line.trim()
+                ),
+                None => "Snaps onto the base, top down on the bed, with no name on it".into(),
+            };
+            let (lid, color, name_color) = (of.clone(), color.clone(), name_color.clone());
+            lids.push(Object {
+                name: name.clone(),
+                description,
+                draw: Box::new(move |draw| {
+                    let drawing = Drawing { of: &lid, draw };
+                    // Top down, and back over the middle of the bed.
+                    let top_down = Placement::moved(dvec3(0.0, lid.l, lid.z_top))
+                        * Placement::turned(DVec3::X, 180.0);
+                    let mut pieces = vec![
+                        Piece::builder()
+                            .solid(drawing.lid(set.as_ref())?)
+                            .name("lid")
+                            .parent("lid")
+                            .color(&color)
+                            .place(top_down)
+                            .build(),
+                    ];
+                    if let Some(set) = &set {
+                        pieces.push(
                             Piece::builder()
-                                .solid(solid)
-                                .name("base")
-                                .color(&base_color)
-                                .build(),
-                        ])
-                    }),
-                    count: 1,
-                    settings: OrcaSettings::default(),
-                    tuning: Vec::new(),
-                    skip_audit: vec![
-                        Skip::new(
-                            "The ledges, fences, ribs, catches and clips that hold the boards are inside \
-                             the case, and a chamfer would take away what little of a board they \
-                             hold",
-                            move |found, _| {
-                                inside(found) && found.high < z_rim - LIP_H && found.at.y > 0.0
-                            },
-                        ),
-                        Skip::new(
-                            "The ends of the notch are 1 mm long, and the lid's edge lies over \
-                             them when the case is closed",
-                            move |found, _| {
-                                found.kind == Kind::Sharp
-                                    && found.at.y < 0.0
-                                    && (found.at.x - NOTCH_X).abs() < NOTCH_W / 2.0
-                                    && found.low > z_rim - 0.1
-                            },
-                        ),
-                    ],
-                },
-                Object {
-                    name: "lid".into(),
-                    description: "Snaps onto the base, top down on the bed, the name inlaid in \
-                                  its top"
-                        .into(),
-                    draw: Box::new(move |draw| {
-                        let drawing = Drawing { of: &lid, draw };
-                        // Top down, and back over the middle of the bed.
-                        let top_down = Placement::moved(dvec3(0.0, lid.l, lid.z_top))
-                            * Placement::turned(DVec3::X, 180.0);
-                        let mut pieces = vec![
-                            Piece::builder()
-                                .solid(drawing.lid()?)
-                                .name("lid")
+                                .solid(drawing.inlay(set)?)
+                                .name("name")
                                 .parent("lid")
-                                .color(&color)
+                                .color(&name_color)
                                 .place(top_down)
+                                .several(true)
                                 .build(),
-                        ];
-                        if let Some(name) = drawing.name()? {
-                            pieces.push(
-                                Piece::builder()
-                                    .solid(name)
-                                    .name("name")
-                                    .parent("lid")
-                                    .color(&name_color)
-                                    .place(top_down)
-                                    .several(true)
-                                    .build(),
-                            );
-                        }
-                        Ok(pieces)
-                    }),
-                    count: 1,
-                    settings: OrcaSettings::default(),
-                    tuning: Vec::new(),
-                    skip_audit: vec![Skip::new(
-                        "The lip's crush ribs must be sharp for the walls to squash them, and \
+                        );
+                    }
+                    Ok(pieces)
+                }),
+                count: 1,
+                settings: OrcaSettings::default(),
+                tuning: Vec::new(),
+                skip_audit: vec![Skip::new(
+                    "The lip's crush ribs must be sharp for the walls to squash them, and \
                          the ends of the snaps' ridges are about 1 mm long and hidden in the \
                          walls' grooves",
-                        move |found, _| {
-                            // Further out than the lip's own face.
-                            let out = found.at.x.abs() > half_w - LIP_GAP + 0.01
-                                || found.at.y < LIP_GAP - 0.01
-                                || found.at.y > l - LIP_GAP + 0.01;
-                            found.kind == Kind::Sharp
-                                && out
-                                && found.high < z_rim + 1e-3
-                                && found.low > z_rim - LIP_H
-                        },
-                    )],
-                },
+                    move |found, _| {
+                        // Further out than the lip's own face.
+                        let out = found.at.x.abs() > half_w - LIP_GAP + 0.01
+                            || found.at.y < LIP_GAP - 0.01
+                            || found.at.y > l - LIP_GAP + 0.01;
+                        found.kind == Kind::Sharp
+                            && out
+                            && found.high < z_rim + 1e-3
+                            && found.low > z_rim - LIP_H
+                    },
+                )],
+            });
+        }
+        let first = lid_names[0].clone();
+        let mut on_plate = vec!["base".to_string()];
+        on_plate.extend(lid_names);
+        let mut objects = vec![Object {
+            name: "base".into(),
+            description: format!(
+                "The tray the boards lie in, with the USB opening and the RCA jacks' \
+                         holes. With its lid, the case is {said}"
+            ),
+            draw: Box::new(move |draw| {
+                let solid = Drawing { of: &base, draw }.base()?;
+                Ok(vec![
+                    Piece::builder()
+                        .solid(solid)
+                        .name("base")
+                        .color(&base_color)
+                        .build(),
+                ])
+            }),
+            count,
+            settings: OrcaSettings::default(),
+            tuning: Vec::new(),
+            skip_audit: vec![
+                Skip::new(
+                    "The ledges, fences, ribs, catches and clips that hold the boards are inside \
+                             the case, and a chamfer would take away what little of a board they \
+                             hold",
+                    move |found, _| inside(found) && found.high < z_rim - LIP_H && found.at.y > 0.0,
+                ),
+                Skip::new(
+                    "The ends of the notch are 1 mm long, and the lid's edge lies over \
+                             them when the case is closed",
+                    move |found, _| {
+                        found.kind == Kind::Sharp
+                            && found.at.y < 0.0
+                            && (found.at.x - NOTCH_X).abs() < NOTCH_W / 2.0
+                            && found.low > z_rim - 0.1
+                    },
+                ),
             ],
+        }];
+        objects.extend(lids);
+        Ok(Design {
+            objects,
             views: vec![View {
                 name: "assembly".into(),
-                description: "The case closed, with the boards and the RCA jacks in it".into(),
-                uses: vec!["base".into(), "lid".into()],
+                description:
+                    "The case closed, under the first lid, with the boards and the RCA jacks in it"
+                        .into(),
+                uses: vec!["base".into(), first.clone()],
                 arrange: Box::new(move |draw, objects| {
                     let mut pieces = objects["base"].clone();
-                    pieces.extend(objects["lid"].iter().cloned());
+                    pieces.extend(objects[&first].iter().cloned());
                     pieces.extend(Drawing { of: &shown, draw }.bought()?);
                     Ok(pieces)
                 }),
             }],
-            plates: vec![vec!["base".into(), "lid".into()]],
+            plates: vec![on_plate],
             ..Design::default()
         })
     }
@@ -1338,20 +1370,44 @@ mod tests {
 
     #[test]
     fn a_long_name_is_made_to_fit_and_an_empty_one_is_left_out() {
-        let case = Case::new(&Params {
-            name: "A very long name indeed".into(),
-            ..Params::default()
-        })
-        .unwrap();
-        let [lo, hi] = case.name.as_ref().unwrap().bounds();
+        let case = Case::new(&Params::default()).unwrap();
+        let name = case.set_name("A very long name indeed").unwrap().unwrap();
+        let [lo, hi] = name.bounds();
         let (_, size) = case.outline();
         assert!(hi.x - lo.x <= size.x - 2.0 * NAME_MARGIN + 1e-6);
-        let plain = Case::new(&Params {
-            name: " ".into(),
-            ..Params::default()
-        })
-        .unwrap();
-        assert_eq!(plain.name, None);
+        assert_eq!(case.set_name(" ").unwrap(), None);
+        // On two lines, the same name is set bigger.
+        let height = |name: &str| {
+            let [lo, hi] = case.set_name(name).unwrap().unwrap().bounds();
+            hi.y - lo.y
+        };
+        assert!(height("paho\noffice") > 2.0 * height("paho office"));
+    }
+
+    #[test]
+    fn each_name_gets_a_base_and_a_lid() {
+        let made = |names: Value| {
+            let design = design(json!({ "names": names })).unwrap();
+            let made: Vec<(String, u32)> = design
+                .objects
+                .iter()
+                .map(|o| (o.name.clone(), o.count))
+                .collect();
+            made
+        };
+        let of = |name: &str, count| (name.to_string(), count);
+        assert_eq!(made(json!(["din"])), [of("base", 1), of("lid", 1)]);
+        assert_eq!(
+            made(json!(["din", "din", ""])),
+            [
+                of("base", 3),
+                of("lid-1", 1),
+                of("lid-2", 1),
+                of("lid-3", 1)
+            ]
+        );
+        let wrong = design(json!({"names": []})).err().unwrap();
+        assert_eq!(wrong.field, "names");
     }
 
     #[test]

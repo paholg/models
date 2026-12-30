@@ -1,8 +1,14 @@
 # Sendspin audio case
 
 A snap-together case for a [SendspinZero](https://github.com/RealDeco/SendspinZero)
-audio player with left, right and S/PDIF RCA jacks. Set the `name` parameter
-to change the name on the lid.
+audio player with left, right and S/PDIF RCA jacks. The `names`
+parameter makes a base and a lid for each name:
+
+```
+just models generate sendspin-audio --want orca --set 'names=["din", "kitchen"]'
+```
+
+Put `\n` in a name to break it over two lines: `"paho\noffice"`.
 
 ## Parts
 
