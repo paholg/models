@@ -152,6 +152,12 @@
 
       in
       {
+        # Its web app, for `just web-solidcraft`. Not in the shell, as it's large.
+        packages.solidcraft-web = pkgs.fetchzip {
+          url = "https://github.com/tangency-labs/solidcraft/releases/download/v0.77.0/solidcraft-web-0.77.0.zip";
+          hash = "sha256-/gbTKcb7SPWBYV+H8ApecZDiWnZPBtCV9NzeII3hv0c=";
+        };
+
         devShells.default = pkgs.mkShell {
           packages =
             with pkgs;
@@ -161,6 +167,7 @@
               cargo-machete
               cargo-nextest
               freecad
+              jq
               just
               prusa-slicer
               ruff

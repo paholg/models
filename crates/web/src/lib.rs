@@ -12,8 +12,8 @@
 use std::collections::BTreeMap;
 
 use generator::{
-    Draw, DynProject, EdgeKind, Outputs, PROJECTS, Printer, Request, Shape, Tuning, generate, kept,
-    parts,
+    Draw, DynProject, EdgeKind, Kept, Outputs, PROJECTS, Printer, Request, Shape, Tuning, generate,
+    kept, kept_shape, parts,
 };
 use glam::DVec3;
 use js_sys::{Array, Float32Array, Float64Array, Object, Reflect, Uint8Array, Uint32Array};
@@ -260,42 +260,85 @@ pub fn draw(
     ]))
 }
 
-/// What a change does to one object's pieces, from two of its `pieces`
-/// files: either may be empty, for an object that wasn't or isn't there. The
-/// files may come from different builds of this module.
-#[wasm_bindgen]
-pub fn compare(old: &[u8], new: &[u8]) -> Result<Array, JsError> {
+type Pair = (Option<Kept>, Option<Kept>);
+
+/// The pieces of an object as it was and as it is, those of one name
+/// together, in their order.
+fn pairs(old: &[u8], new: &[u8]) -> Result<Vec<Pair>, JsError> {
     let read = |bytes: &[u8]| match bytes {
         [] => Ok(Vec::new()),
         bytes => kept(bytes).map_err(error),
     };
-    let (olds, news) = (read(old)?, read(new)?);
-    // Pieces of one name pair up in their order.
-    let mut rest: Vec<_> = news.iter().map(Some).collect();
-    let mut pairs = Vec::new();
-    for old in &olds {
-        let mut same = rest
+    let mut news: Vec<Option<Kept>> = read(new)?.into_iter().map(Some).collect();
+    let mut pairs: Vec<Pair> = Vec::new();
+    for old in read(old)? {
+        let mut same = news
             .iter_mut()
-            .filter(|new| new.is_some_and(|new| new.name == old.name));
-        pairs.push((Some(old), same.next().and_then(Option::take)));
+            .filter(|new| new.as_ref().is_some_and(|new| new.name == old.name));
+        let new = same.next().and_then(Option::take);
+        pairs.push((Some(old), new));
     }
-    pairs.extend(rest.into_iter().flatten().map(|new| (None, Some(new))));
+    pairs.extend(news.into_iter().flatten().map(|new| (None, Some(new))));
+    Ok(pairs)
+}
+
+/// The pieces that may differ between two of an object's `pieces` files, each
+/// with its number, for [`compare`]. Either file may be empty, for an object
+/// that wasn't or isn't there, and they may come from different builds of this
+/// module.
+#[wasm_bindgen]
+pub fn differing(old: &[u8], new: &[u8]) -> Result<Array, JsError> {
     let all = Array::new();
-    for (old, new) in pairs {
-        // Roughly: a piece and itself changed are more than brepkit cuts
-        // from each other exactly.
-        let draw = Draw::new(Brepkit::rough());
-        let (made, why) = parts(&draw, old, new).map_err(error)?;
-        let parts: Array = made
-            .iter()
-            .map(|(kind, part)| object([("kind", (*kind).into()), ("shape", shape(part).into())]))
-            .collect();
-        let name = &old.or(new).expect("a pair is of one at least").name;
-        all.push(&object([
-            ("piece", name.as_str().into()),
-            ("parts", parts.into()),
-            ("why", why.map_or(JsValue::NULL, Into::into)),
-        ]));
+    for (i, (old, new)) in pairs(old, new)?.iter().enumerate() {
+        let same = old.as_ref().map(|old| &old.dump) == new.as_ref().map(|new| &new.dump);
+        if let Some(piece) = old.as_ref().or(new.as_ref())
+            && !same
+        {
+            let name = piece.name.as_str().into();
+            all.push(&object([("piece", name), ("number", (i as u32).into())]));
+        }
     }
     Ok(all)
+}
+
+/// What a change does to one of those pieces. If `whole`, that's only the
+/// piece as it was and as it is, for one that takes too long to cut from
+/// itself.
+#[wasm_bindgen]
+pub fn compare(old: &[u8], new: &[u8], number: usize, whole: bool) -> Result<Object, JsError> {
+    let pairs = pairs(old, new)?;
+    let (old, new) = pairs
+        .get(number)
+        .ok_or_else(|| error(format!("there is no piece {number}")))?;
+    // Roughly: a piece and itself changed are more than brepkit cuts from
+    // each other exactly.
+    let draw = Draw::new(Brepkit::rough());
+    let (made, why) = if whole {
+        let colored = [
+            ("old", "rgb(217, 0, 0)", old),
+            ("new", "rgb(0, 179, 0)", new),
+        ];
+        let mut made = Vec::new();
+        for (kind, color, kept) in colored {
+            if let Some(kept) = kept {
+                let color = color.to_string();
+                let kept = Kept {
+                    color,
+                    ..kept.clone()
+                };
+                made.push((kind, kept_shape(&draw, &kept).map_err(error)?));
+            }
+        }
+        (made, None)
+    } else {
+        parts(&draw, old.as_ref(), new.as_ref()).map_err(error)?
+    };
+    let parts: Array = made
+        .iter()
+        .map(|(kind, part)| object([("kind", (*kind).into()), ("shape", shape(part).into())]))
+        .collect();
+    Ok(object([
+        ("parts", parts.into()),
+        ("why", why.map_or(JsValue::NULL, Into::into)),
+    ]))
 }

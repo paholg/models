@@ -4,7 +4,7 @@
 //! The server builds `crates/web` to wasm, builds it again whenever a source
 //! changes, and tells the page, which loads the new module in place. It also
 //! does the few things a page can't: it writes files to `gen/`, opens them in
-//! OrcaSlicer, and draws projects as of another commit.
+//! OrcaSlicer, and builds the module as of another commit.
 //!
 //! It only listens on this computer. Another site open in the same browser
 //! could still send requests here, so each request has to name this server as
@@ -98,7 +98,11 @@ impl State {
     fn build(&self) {
         self.tell(|news| news.building = true);
         let number = held(&self.news).build + 1;
-        let made = self.make(&self.builds().join(number.to_string()));
+        let made = self.make(
+            &self.root,
+            &self.root.join("target"),
+            &self.builds().join(number.to_string()),
+        );
         // A page may still be loading the last few builds, but no older one.
         if let Some(stale) = number.checked_sub(4) {
             let _ = fs::remove_dir_all(self.builds().join(stale.to_string()));
@@ -115,16 +119,19 @@ impl State {
         });
     }
 
-    fn make(&self, to: &Path) -> anyhow::Result<()> {
+    /// Builds the sources in one folder, by way of a target directory, to
+    /// another.
+    fn make(&self, sources: &Path, target: &Path, to: &Path) -> anyhow::Result<()> {
         let mut cargo = Command::new("cargo");
         cargo.args(["build", "--profile", "web", "--package", "web"]);
         cargo.args(["--target", "wasm32-unknown-unknown", "--color", "never"]);
-        run(cargo.current_dir(&self.root))?;
+        cargo.arg("--target-dir").arg(target);
+        run(cargo.current_dir(sources))?;
         let mut bindgen = Command::new("wasm-bindgen");
         bindgen.args(["--target", "web", "--no-typescript", "--out-dir"]);
         bindgen.arg(to);
-        bindgen.arg("target/wasm32-unknown-unknown/web/web.wasm");
-        run(bindgen.current_dir(&self.root))
+        bindgen.arg(target.join("wasm32-unknown-unknown/web/web.wasm"));
+        run(&mut bindgen)
     }
 
     /// The wasm module's sources as cargo lists them, the SVGs and such that
@@ -218,7 +225,6 @@ impl State {
             "fonts" => self.args.fonts.join(rest),
             "wasm" => self.builds().join(rest),
             "gen" => self.root.join("gen").join(rest),
-            "old" => self.root.join("tmp/diff/kept").join(rest),
             "solidcraft" => {
                 let rest = if rest.is_empty() { "index.html" } else { rest };
                 self.args.solidcraft.as_ref()?.join(rest)
@@ -275,25 +281,49 @@ impl State {
         Ok(())
     }
 
-    /// Draws a project's pieces as of a commit, to `tmp/diff/kept`, and
-    /// names their files.
-    fn old(&self, project: &str, commit: &str) -> anyhow::Result<Value> {
-        ensure!(
-            !project.starts_with('-') && !commit.starts_with('-'),
-            "neither a project's name nor a commit's starts with a dash"
-        );
+    /// Builds the wasm module as of a commit, once, for the page to draw with
+    /// and compare. Both sides of a comparison have to be drawn by wasm: its
+    /// sines differ from this computer's in their last digits, which is enough
+    /// for some solids to come out in other faces.
+    fn old(&self, commit: &str) -> anyhow::Result<Value> {
+        let git = |args: &[&str]| {
+            let mut git = Command::new("git");
+            git.args(args).current_dir(&self.root);
+            git
+        };
+        let named = format!("{commit}^{{commit}}");
+        let found = git(&["rev-parse", "--verify", "--end-of-options", &named]).output()?;
+        ensure!(found.status.success(), "git has no commit {commit}");
+        let hash = String::from_utf8(found.stdout)?.trim().to_string();
+        let build = format!("as-of/{hash}");
+        let to = self.builds().join(&build);
         let _one = held(&self.old);
-        let mut models = Command::new("cargo");
-        models.args(["run", "--quiet", "--release", "--package", "cli", "--"]);
-        models.args(["diff", project, "--old-only", "--against", commit]);
-        run(models.current_dir(&self.root))?;
-        let folder = self.root.join("tmp/diff/kept").join(project);
-        let mut names = Vec::new();
-        // A project the commit hasn't got leaves no folder.
-        for entry in fs::read_dir(folder).into_iter().flatten() {
-            names.push(entry?.file_name().to_string_lossy().into_owned());
+        if !to.join("web_bg.wasm").exists() {
+            let has =
+                git(&["cat-file", "-e", &format!("{hash}:crates/web/Cargo.toml")]).status()?;
+            ensure!(
+                has.success(),
+                "{commit} is from before crates/web, so a page can't draw it: use `just diff`"
+            );
+            let sources = self.builds().join("sources");
+            if sources.exists() {
+                fs::remove_dir_all(&sources)?;
+            }
+            fs::create_dir_all(&sources)?;
+            let archive = self.builds().join("sources.tar");
+            run(git(&["archive", "--format=tar", "--output"])
+                .arg(&archive)
+                .arg(&hash))?;
+            // The files are as new as now, not as old as their commit, or
+            // cargo would take what it built of another commit for theirs.
+            run(Command::new("tar")
+                .args(["--extract", "--touch", "--file"])
+                .arg(&archive)
+                .arg("--directory")
+                .arg(&sources))?;
+            self.make(&sources, &self.root.join("target/web-as-of"), &to)?;
         }
-        Ok(json!({ "files": names }))
+        Ok(json!({ "build": build }))
     }
 
     fn reply(&self, request: &mut Request) -> anyhow::Result<Reply> {
@@ -331,7 +361,7 @@ impl State {
                     let path = path.strip_prefix(&self.root).unwrap_or(&path);
                     data(&json!({ "path": path }))
                 }
-                "api/old" => data(&self.old(asked("project"), asked("commit"))?),
+                "api/old" => data(&self.old(asked("commit"))?),
                 _ => text(404, "There is nothing here to do."),
             });
         }

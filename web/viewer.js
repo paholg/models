@@ -342,7 +342,13 @@ export class Viewer extends EventTarget {
   // Cutting through it.
 
   setSection(change) {
+    const { on, axis } = this.section;
     Object.assign(this.section, change);
+    const { section, camera, controls } = this;
+    if (section.on && (!on || section.axis !== axis)) {
+      // What is taken away is what's nearer the eye, so that the cut shows.
+      section.flip = camera.position[section.axis] < controls.target[section.axis];
+    }
     this.cut();
   }
 

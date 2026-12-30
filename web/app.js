@@ -2,7 +2,7 @@
 // with it. The address after # says all of that, so a link leads back to it.
 
 import * as THREE from 'three';
-import { Cancelled, Pool } from './pool.js';
+import { Cancelled, Pool, TooLong } from './pool.js';
 import { Form } from './params.js';
 import { mm } from './geometry.js';
 import { Viewer } from './viewer.js';
@@ -24,8 +24,10 @@ let design;
 // The name of the object or view that is shown.
 let shown;
 // Each object as it was drawn, a promise of it by name: for this build of the
-// code and these parameters. `last` has those of the build before.
+// code and these parameters.
 let drawings = new Map();
+// The module of the build before, to draw with what the code was. It is given
+// the parameters as they are now, so only the code's own change shows.
 let last = null;
 let pinned = null;
 // Goes up whenever what is wanted changes, so that what comes late is dropped.
@@ -35,10 +37,29 @@ let turn = 0;
 let server = null;
 
 const viewer = new Viewer($('#view'));
+// For the browser's console, and for scripts that drive the page.
+window.viewer = viewer;
 const form = new Form($('#params'), (values) => {
   params = values;
   replan({ keep: true });
 });
+
+// The printer is this browser's, not the link's: none is a Snapmaker U1.
+const PRINTER = {
+  properties: {
+    toolheads: { type: 'integer', minimum: 1, default: 4, description: 'How many filaments it prints at once.' },
+    bed: { type: 'array', default: [270, 270, 270], description: 'What it can print, in mm: x, y and z.' },
+    nozzle: { type: 'number', minimum: 0.1, default: 0.4, description: 'Its nozzles’ diameter, in mm.' },
+  },
+};
+let printerIs = JSON.parse(localStorage.getItem('printer') ?? '{}');
+const printer = () => JSON.stringify(printerIs);
+const printerForm = new Form($('#printer'), (values) => {
+  printerIs = values;
+  localStorage.setItem('printer', printer());
+  replan({ keep: true });
+});
+printerForm.show(PRINTER, printerIs);
 
 const text = () => (Object.keys(params).length ? JSON.stringify(params) : '');
 
@@ -61,7 +82,7 @@ async function attempt(what, where = status) {
 
 function drawing(name) {
   if (!drawings.has(name)) {
-    const wanted = pool.run('draw', [project.name, text(), '', [name], ['scene', 'drawn', 'pieces'], {}]);
+    const wanted = pool.run('draw', [project.name, text(), printer(), [name], ['scene', 'drawn', 'pieces'], {}]);
     const made = wanted.then(({ value, seconds }) => {
       const file = (kind) => value.files.find((file) => file.name === `${name}.${kind}`).bytes;
       return { shapes: value.scenes[0].shapes, drawn: file('drawn'), pieces: file('pieces'), seconds };
@@ -93,7 +114,7 @@ async function refresh({ keep = false } = {}) {
     let shapes;
     if (view) {
       const parts = await drawn(view.uses);
-      const { value } = await pool.run('draw', [project.name, text(), '', [name], ['scene'], parts]);
+      const { value } = await pool.run('draw', [project.name, text(), printer(), [name], ['scene'], parts]);
       shapes = value.scenes.find((scene) => scene.name === name).shapes;
     } else {
       ({ shapes } = await drawing(name));
@@ -118,7 +139,7 @@ function replan({ keep = false } = {}) {
   drawings = new Map();
   $('#checks').replaceChildren();
   $('#defaults').hidden = !Object.keys(params).length;
-  const planned = JSON.parse(pool.here.design(project.name, text(), ''));
+  const planned = JSON.parse(pool.here.design(project.name, text(), printer()));
   const { invalid } = planned;
   const told = form.refuse(invalid);
   $('#refused').textContent = invalid && !told ? [invalid.field, invalid.why].filter(Boolean).join(': ') : '';
@@ -172,7 +193,7 @@ function open(next, values = {}, show = null) {
   project = next;
   params = values;
   shown = show;
-  if (other) [last, pinned] = [null, null];
+  if (other) pinned = null;
   document.title = `${project.name} · Models`;
   $('#project').value = project.name;
   $('#about').textContent = project.description;
@@ -264,10 +285,33 @@ async function make(file) {
   const uses = plates ? everything() : (view?.uses ?? [name]);
   const parts = await drawn(uses);
   const want = kind === 'step' ? 'step' : 'orca';
-  const { value } = await pool.run('draw', [project.name, text(), '', plates ? [] : [name], [want], parts]);
+  const { value } = await pool.run('draw', [project.name, text(), printer(), plates ? [] : [name], [want], parts]);
   const made = value.files.find((made) => made.name === file);
   if (!made) throw new Error(`${project.name} makes no ${file}`);
   return { bytes: made.bytes, warnings: JSON.parse(value.report).warnings };
+}
+
+// An object's pieces as they print, as one binary STL: for a slicer other
+// than Orca. It has no colors, and none of the settings.
+async function stl(name) {
+  const { shapes } = await drawing(name);
+  const count = shapes.reduce((sum, shape) => sum + shape.faces.length, 0);
+  const file = new DataView(new ArrayBuffer(84 + 50 * count));
+  file.setUint32(80, count, true);
+  let at = 84;
+  const corner = new THREE.Vector3();
+  for (const shape of shapes) {
+    const place = matrix(shape.place);
+    for (let i = 0; i < shape.positions.length; i += 9) {
+      // The normal stays zero, which has a reader take it from the corners.
+      for (let j = 0; j < 9; j += 3) {
+        corner.fromArray(shape.positions, i + j).applyMatrix4(place);
+        corner.toArray().forEach((v, k) => file.setFloat32(at + 12 + 4 * (j + k), v, true));
+      }
+      at += 50;
+    }
+  }
+  return new Uint8Array(file.buffer);
 }
 
 function listExports() {
@@ -276,12 +320,12 @@ function listExports() {
     $('#exported').classList.toggle('problem', !!bad);
   };
   said('');
-  const button = (label, title, file, done) => {
+  const button = (label, title, file, done, how = make) => {
     const button = el('button', { textContent: label, title });
     button.onclick = () =>
       attempt(async () => {
         said(`Making ${file}…`);
-        const { bytes, warnings } = await make(file);
+        const { bytes, warnings } = await how(file);
         said([await done(file, bytes), ...warnings].join('\n'));
       }, said);
     return button;
@@ -294,14 +338,33 @@ function listExports() {
     const { path } = await post('open', { project: project.name, name: file }, bytes);
     return `Opened ${path} in OrcaSlicer.`;
   };
+  // A window has to be opened at the click itself, before the file is made.
+  const solidcraft = el('button', { textContent: `${shown} in SolidCraft`, title: 'Open its STEP file in a tab of its own' });
+  solidcraft.onclick = () => {
+    const tab = window.open('about:blank');
+    attempt(async () => {
+      const file = `${shown}.step`;
+      said(`Making ${file}…`);
+      const { path } = await post('save', { project: project.name, name: file }, (await make(file)).bytes);
+      tab.location = `solidcraft/?${new URLSearchParams({ open: `/${path}` })}`;
+      said(`Opened ${path} in SolidCraft.`);
+    }, (what, bad) => {
+      tab?.close();
+      said(what, bad);
+    });
+  };
   const isView = design.views.some((view) => view.name === shown);
+  const { uses = [shown] } = design.views.find((view) => view.name === shown) ?? {};
   const files = [];
   if (design.plates.length) files.push(['Plates', 'all.3mf']);
-  if (!isView) files.push([shown, `${shown}.3mf`]);
+  // A view isn't printed, but what it shows is.
+  if (!isView || !files.length) files.push(...uses.map((name) => [name, `${name}.3mf`]));
   $('#exports').replaceChildren(
     ...(server ? files.map(([label, file]) => button(`Open ${label} in Orca`, `Write gen/${project.name}/${file} and open it`, file, opened)) : []),
     ...files.map(([label, file]) => button(`${label} 3MF`, 'Download an OrcaSlicer project', file, saved)),
+    ...(isView ? [] : [button(`${shown} STL`, 'Download it as it prints, for any slicer', `${shown}.stl`, saved, async () => ({ bytes: await stl(shown), warnings: [] }))]),
     button(`${shown} STEP`, 'Download a STEP file', `${shown}.step`, saved),
+    ...(server?.solidcraft ? [solidcraft] : []),
   );
 }
 
@@ -310,6 +373,21 @@ function listExports() {
 let showing = 'design';
 const OPACITY = { common: 0.18, old: 0.35, new: 0.6 };
 const GAP = 20;
+// How long two versions of a piece may take to cut from each other, in s.
+const PATIENCE = 15;
+
+// What a change does to one piece: exactly, or where that fails or takes too
+// long, the piece as it was and as it is, whole.
+async function comparePiece(old, now, { piece, number }) {
+  try {
+    const { value } = await pool.run('compare', [old, now, number, false], PATIENCE);
+    return { piece, ...value };
+  } catch (error) {
+    if (error instanceof Cancelled) throw error;
+    const { value } = await pool.run('compare', [old, now, number, true]);
+    return { piece, ...value, why: error instanceof TooLong ? error.message : `it failed: ${error.message}` };
+  }
+}
 
 // Shows what differs between the objects' pieces as they were and as they are:
 // `before` gives the first, as `pieces` files by object.
@@ -327,8 +405,9 @@ async function compare(label, before) {
     const none = new Uint8Array();
     const compared = await Promise.all(
       names.map(async (name) => {
-        const args = [olds.get(name) ?? none, now.get(name) ?? none];
-        return [name, (await pool.run('compare', args)).value];
+        const [old, is] = [olds.get(name) ?? none, now.get(name) ?? none];
+        const { value } = await pool.run('differing', [old, is]);
+        return [name, await Promise.all(value.map((one) => comparePiece(old, is, one)))];
       }),
     );
     if (mine !== turn) return;
@@ -386,28 +465,45 @@ async function pieces(drawings) {
   return new Map(all.filter((one) => one.status === 'fulfilled').map((one) => one.value));
 }
 
-async function asOf(commit) {
-  const { files } = await post('old', { project: project.name, commit });
-  const load = async (file) => {
-    const reply = await fetch(`old/${project.name}/${encodeURIComponent(file)}`);
-    return [file.replace(/\.pieces$/, ''), new Uint8Array(await reply.arrayBuffer())];
+// The same as another build draws it, with the parameters as they are now.
+async function drawnBy(other, label) {
+  const old = JSON.parse(other.here.projects()).some(({ name }) => name === project.name);
+  if (!old) return new Map();
+  const planned = JSON.parse(other.here.design(project.name, text(), printer()));
+  if (planned.invalid) throw new Error(`${label} turns these parameters down: ${planned.invalid.field} ${planned.invalid.why}`);
+  const draw = async ({ name }) => {
+    const { value } = await other.run('draw', [project.name, text(), printer(), [name], ['pieces'], {}]);
+    return [name, value.files[0].bytes];
   };
-  return new Map(await Promise.all(files.map(load)));
+  try {
+    return new Map(await Promise.all(planned.objects.map(draw)));
+  } finally {
+    other.close();
+  }
+}
+
+// The modules as of commits, by their builds.
+const olds = new Map();
+
+async function asOf(commit) {
+  const { build } = await post('old', { commit });
+  if (!olds.has(build)) olds.set(build, await loaded(build));
+  return drawnBy(olds.get(build), commit);
 }
 
 function listCompare() {
   const button = (label, title, onclick) => el('button', { textContent: label, title, onclick });
   const all = [];
   if (server) {
-    all.push(button('vs HEAD', 'What the working tree changes, against HEAD’s defaults', () => compare('HEAD', () => asOf('HEAD'))));
+    all.push(button('vs HEAD', 'What the changes since the last commit do', () => compare('HEAD', () => asOf('HEAD'))));
     all.push(
-      button('vs commit…', 'Against another commit’s defaults', () => {
+      button('vs commit…', 'What the changes since another commit do', () => {
         const commit = prompt('Which commit?', 'HEAD~1');
         if (commit) compare(commit, () => asOf(commit));
       }),
     );
   }
-  if (last) all.push(button('vs last build', 'What the last change to the code did', () => compare('the last build', async () => last)));
+  if (last) all.push(button('vs last build', 'What the last change to the code did', () => compare('the last build', () => drawnBy(last, 'the last build'))));
   all.push(
     button('Pin', 'Keep this to compare with, and then change the parameters', () =>
       attempt(async () => {
@@ -435,7 +531,7 @@ async function check() {
     const view = design.views.find((view) => view.name === shown);
     const parts = await drawn(view?.uses ?? [shown]);
     const want = view ? ['fits'] : ['audit', 'printing'];
-    const { value } = await pool.run('draw', [project.name, text(), '', [shown], want, parts]);
+    const { value } = await pool.run('draw', [project.name, text(), printer(), [shown], want, parts]);
     if (mine !== turn) return;
     const report = JSON.parse(value.report);
     const item = (label, at) => {
@@ -537,14 +633,20 @@ async function fonts() {
   return Promise.all(names.map(async (name) => new Uint8Array(await (await fetch(`fonts/${encodeURIComponent(name)}`)).arrayBuffer())));
 }
 
+async function loaded(build) {
+  const url = (name) => new URL(`wasm/${build ? `${build}/` : ''}${name}`, location.href).href;
+  return Pool.load({ glue: url('web.js'), wasm: url('web_bg.wasm') }, await fonts());
+}
+
 // Loads a build of the module, and draws with it what is shown.
 async function use(build) {
-  const url = (name) => new URL(`wasm/${build ? `${build}/` : ''}${name}`, location.href).href;
-  const [loaded] = await Promise.all([Pool.load({ glue: url('web.js'), wasm: url('web_bg.wasm') }, await fonts())]);
+  const next = await loaded(build);
   const before = pool;
-  if (before) last = await pieces([...drawings]);
-  pool = loaded;
-  before?.close();
+  last?.close();
+  last = before;
+  // Only its workers go: they start again if it is compared with.
+  last?.close();
+  pool = next;
   projects = JSON.parse(pool.here.projects());
   $('#project').replaceChildren(...projects.map(({ name }) => el('option', { value: name, textContent: name })));
   const same = before && projects.find((one) => one.name === project.name);
@@ -577,12 +679,13 @@ async function follow(news) {
       location.reload();
       return;
     }
-    if (news.error) status(news.error, true);
-    else if (news.building) status('Building…');
-    else if (news.build && news.build !== build) {
+    // Sources that don't build leave the last build that did in use.
+    if (news.build && news.build !== build) {
       build = news.build;
       await attempt(() => use(build));
     }
+    if (news.building) status('Building…');
+    else if (news.error) status(news.error, true);
     for (let next = null; !next; ) {
       try {
         next = await ask(news.version);

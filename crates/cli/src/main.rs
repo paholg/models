@@ -131,11 +131,6 @@ struct Diff {
     #[arg(short, long, default_value = "HEAD", value_name = "COMMIT")]
     against: String,
 
-    /// Only draw the pieces as of the commit, to tmp/diff/kept, for another
-    /// program to compare: crates/serve does.
-    #[arg(long, hide = true)]
-    old_only: bool,
-
     #[command(flatten)]
     printer: PrinterArgs,
 }
@@ -755,12 +750,6 @@ impl Diff {
             true => PROJECTS.to_vec(),
             false => self.projects.clone(),
         };
-        if self.old_only {
-            for project in projects {
-                self.old(&models, project.name(), &kept)?;
-            }
-            return Ok(());
-        }
         let mut compared = Vec::new();
         let mut failed = Vec::new();
         for project in projects {

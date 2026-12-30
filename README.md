@@ -35,6 +35,9 @@ If you'd like a nice command palette to explore multiple projects, run
 `nix/f.sh`, or just `f` from a nix shell. This has more dependencies; they are
 listed in `flake.nix`.
 
+To pick, set up, look over and export the projects in a browser instead, run
+`just web`. It is a proof of concept: see [its README](web/README.md).
+
 ## G-code
 
 The scripts in `gcode/` emit G-code directly, with the library in `python/lib`,

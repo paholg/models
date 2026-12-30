@@ -74,6 +74,36 @@ diff against="HEAD" *projects:
 web *args:
     cargo run --quiet --release --package serve -- {{args}}
 
+# The same, and with SolidCraft's web app to open models in: a download of 130 MB.
+web-solidcraft *args:
+    SOLIDCRAFT_WEB=$(nix build .#solidcraft-web --no-link --print-out-paths) just web {{args}}
+
+# Write the page to dist/web, as files for any static host to serve.
+web-dist:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build --release --package web --target wasm32-unknown-unknown
+    out=dist/web
+    rm -rf "$out"
+    mkdir -p "$out"/{wasm,three,fonts}
+    cp web/*.{html,css,js} "$out"
+    wasm-bindgen --target web --no-typescript --out-dir "$out/wasm" \
+        target/wasm32-unknown-unknown/release/web.wasm
+    # Only the features that Rust's wasm uses already: with all of them, wasm-opt writes a module
+    # that browsers refuse.
+    wasm-opt -O2 --strip-debug --strip-producers --enable-bulk-memory \
+        --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
+        --enable-reference-types --enable-multivalue \
+        "$out/wasm/web_bg.wasm" -o "$out/wasm/web_bg.wasm"
+    # crates/serve serves the same layout.
+    cp "$THREE_JS"/build/three.{module,core}.js "$THREE_JS/LICENSE" "$out/three"
+    cp "$THREE_JS"/examples/jsm/controls/{Orbit,Transform}Controls.js "$out/three"
+    cp "$WEB_FONTS"/* "$out/fonts"
+    (cd "$out/fonts" && jq --null-input '$ARGS.positional' --args -- *) > "$out/fonts.json"
+    mv "$out/fonts.json" "$out/fonts/index.json"
+    chmod -R u+w "$out"
+    du -sh "$out"
+
 # Slice one of those projects with Orca's CLI, to tmp/slice/<project>.gcode, for checking what a
 # print comes out as. Takes --machine, --process and --filament preset names (see python/slice.py).
 [positional-arguments]

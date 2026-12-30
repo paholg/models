@@ -5,6 +5,7 @@
 const LARGEST = 600e6;
 
 export class Cancelled extends Error {}
+export class TooLong extends Error {}
 
 export class Pool {
   // `build` has the URLs of a module and of the JavaScript that calls it.
@@ -26,9 +27,10 @@ export class Pool {
     this.size = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
   }
 
-  run(call, args) {
+  // `limit` is how many seconds the call may take, once it starts.
+  run(call, args, limit) {
     return new Promise((resolve, reject) => {
-      this.queue.push({ call, args, resolve, reject });
+      this.queue.push({ call, args, limit, resolve, reject });
       this.next();
     });
   }
@@ -37,7 +39,15 @@ export class Pool {
     if (!this.queue.length) return;
     const idle = [...this.workers].find((worker) => worker.ready && !worker.job);
     if (idle) {
-      idle.job = this.queue.shift();
+      const job = this.queue.shift();
+      idle.job = job;
+      if (job.limit) {
+        job.timer = setTimeout(() => {
+          this.drop(idle);
+          job.reject(new TooLong(`it took over ${job.limit} s`));
+          this.next();
+        }, 1000 * job.limit);
+      }
       idle.postMessage({ call: idle.job.call, args: idle.job.args });
       this.next();
     } else {
@@ -60,6 +70,7 @@ export class Pool {
       }
       const { job } = worker;
       worker.job = null;
+      clearTimeout(job.timer);
       if (data.broken || data.memory > LARGEST) this.drop(worker);
       if (data.error !== undefined) job.reject(new Error(data.error));
       else job.resolve({ value: data.value, seconds: data.seconds });
@@ -76,6 +87,7 @@ export class Pool {
 
   drop(worker) {
     worker.terminate();
+    clearTimeout(worker.job?.timer);
     this.workers.delete(worker);
   }
 
