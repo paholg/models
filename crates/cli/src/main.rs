@@ -131,6 +131,11 @@ struct Diff {
     #[arg(short, long, default_value = "HEAD", value_name = "COMMIT")]
     against: String,
 
+    /// Only draw the pieces as of the commit, to tmp/diff/kept, for another
+    /// program to compare: crates/serve does.
+    #[arg(long, hide = true)]
+    old_only: bool,
+
     #[command(flatten)]
     printer: PrinterArgs,
 }
@@ -365,8 +370,10 @@ impl Generate {
                 printing: self.want.contains(&Want::Printing),
                 shots: self.want.contains(&Want::Shots),
                 pieces: self.want.contains(&Want::Pieces),
+                ..Outputs::default()
             },
             looks: self.look.clone(),
+            drawn: BTreeMap::new(),
         };
         let start = Instant::now();
         let progress = |progress| {
@@ -715,6 +722,7 @@ impl Diff {
                 ..Outputs::default()
             },
             looks: Vec::new(),
+            drawn: BTreeMap::new(),
         };
         let generated = generate(&request, Brepkit::new, &|_| {})?;
         let mut objects = BTreeMap::new();
@@ -747,6 +755,12 @@ impl Diff {
             true => PROJECTS.to_vec(),
             false => self.projects.clone(),
         };
+        if self.old_only {
+            for project in projects {
+                self.old(&models, project.name(), &kept)?;
+            }
+            return Ok(());
+        }
         let mut compared = Vec::new();
         let mut failed = Vec::new();
         for project in projects {

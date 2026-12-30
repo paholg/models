@@ -21,6 +21,7 @@ mod printer;
 mod profile;
 mod project;
 pub mod projects;
+mod scene;
 mod settings;
 mod shots;
 mod slicer;
@@ -31,7 +32,7 @@ mod text;
 
 pub use audit::{Finding, Kind, Skip, Skips, Spot};
 pub use design::{ArrangeFn, Design, DrawFn, Object, Piece, View};
-pub use diff::{Change, Compared, Diffs, diff};
+pub use diff::{Change, Compared, Differs, Diffs, diff, parts};
 pub use fits::{Fit, Printed};
 pub use generate::{Error, File, Generated, Outputs, Progress, Request, generate};
 pub use kernel::{
@@ -42,12 +43,13 @@ pub use place::{Placement, Plane};
 pub use printer::Printer;
 pub use profile::{Outline, Placed, Profile, Region, Segment};
 pub use project::{DynProject, Invalid, Project};
+pub use scene::{Scene, Shape, kept_shape};
 pub use settings::{OrcaSettings, SurfacePattern, Tuning, WallGenerator, WallSequence};
 pub use shots::Look;
 pub use solid::{Draw, Solid};
 pub use step::{Label, labeled};
 pub use svg::{svg, svg_path};
-pub use text::{FontStyle, text, text_on_line};
+pub use text::{FontStyle, add_font, text, text_on_line};
 
 /// Every project there is, for a front-end to list and pick from.
 pub static PROJECTS: &[&dyn DynProject] = &[

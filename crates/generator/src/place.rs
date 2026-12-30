@@ -3,10 +3,25 @@
 use std::ops::Mul;
 
 use glam::{DAffine3, DQuat, DVec2, DVec3};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// A move and a turn, never a mirror: a mirrored part is a piece of its own.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Placement(DAffine3);
+
+/// As twelve numbers: the matrix's columns, and then the move.
+impl Serialize for Placement {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        self.0.to_cols_array().serialize(to)
+    }
+}
+
+impl<'de> Deserialize<'de> for Placement {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        let numbers = <[f64; 12]>::deserialize(from)?;
+        Ok(Self(DAffine3::from_cols_array(&numbers)))
+    }
+}
 
 impl Placement {
     pub const IDENTITY: Self = Self(DAffine3::IDENTITY);

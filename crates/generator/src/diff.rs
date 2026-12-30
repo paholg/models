@@ -5,7 +5,7 @@ use glam::DVec3;
 use rayon::prelude::*;
 
 use crate::step::{self, Label};
-use crate::{Draw, Failed, FontStyle, Kept, Placement, Solid, text};
+use crate::{Draw, Failed, FontStyle, Kept, Placement, Shape, Solid, kept_shape, text};
 
 /// How far apart objects are laid, and how deep a label's row is.
 const GAP: f64 = 20.0;
@@ -167,6 +167,35 @@ fn compare(
             Ok((whole, Some(format!("booleans failed: {failed}"))))
         }
     }
+}
+
+/// One part of what a change does to a piece: its kind, and its shape.
+pub type Differs = (&'static str, Shape);
+
+/// What a change does to one piece, to draw on a screen: each part's kind
+/// and its shape, where it sits. The kinds are `added`, `removed` and
+/// `common`, or, where the booleans failed, `old` and `new`, each whole; then
+/// the second value says why they failed. No parts are left of a piece that
+/// is as it was.
+pub fn parts(
+    draw: &Draw,
+    old: Option<&Kept>,
+    new: Option<&Kept>,
+) -> Result<(Vec<Differs>, Option<String>), Failed> {
+    let (parts, why) = compare(draw, old, new)?;
+    let Some(kept) = new.or(old) else {
+        return Ok((Vec::new(), why));
+    };
+    let shapes = parts.into_iter().map(|(kind, color, dump)| {
+        let part = Kept {
+            name: kept.name.clone(),
+            color: color.to_string(),
+            parent: kept.parent.clone(),
+            dump,
+        };
+        Ok((kind, kept_shape(draw, &part)?))
+    });
+    Ok((shapes.collect::<Result<_, _>>()?, why))
 }
 
 /// Each object's pieces by name, old with new: those of one name, in

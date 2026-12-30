@@ -1,6 +1,8 @@
 //! The audit, of blocks drawn in brepkit: what it finds, puts together and
 //! passes over.
 
+use std::collections::BTreeMap;
+
 use generator::{
     Design, Draw, Failed, Invalid, Kind, Object, OrcaSettings, Outputs, Piece, Placement, Printer,
     Profile, Project, Request, Skip, Solid, generate,
@@ -181,6 +183,7 @@ fn audited(name: &str) -> generator::Generated {
             ..Outputs::default()
         },
         looks: Vec::new(),
+        drawn: BTreeMap::new(),
     };
     generate(&request, Brepkit::new, &|_| {}).unwrap()
 }

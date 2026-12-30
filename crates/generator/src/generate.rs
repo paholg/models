@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::slicer::{self, Laid};
 use crate::{Draw, DynProject, Failed, Invalid, Kernel, Piece, Printer, Solid, Spot, Tuning, View};
-use crate::{Fit, Label, Look, Printed, audit, fits, pieces, shots, step};
+use crate::{Fit, Label, Look, Printed, Scene, audit, fits, pieces, shots, step};
 
 /// What to generate.
 pub struct Request<'a> {
@@ -22,6 +22,9 @@ pub struct Request<'a> {
     pub want: Outputs,
     /// Where the pictures are of, close up: of the whole, if nowhere.
     pub looks: Vec<Look>,
+    /// Objects drawn before, by name, each as [`Outputs::drawn`] made it of
+    /// the same project and parameters: they are read instead of drawn again.
+    pub drawn: BTreeMap<String, Vec<u8>>,
 }
 
 /// Which files to make of what's drawn.
@@ -45,12 +48,19 @@ pub struct Outputs {
     /// Each object's pieces as they sit, kept to compare with another
     /// drawing of them: see [`crate::diff`].
     pub pieces: bool,
+    /// Each object's pieces with all that's known of them, to hand back in
+    /// [`Request::drawn`].
+    pub drawn: bool,
+    /// Triangles and lines of each object and view, to draw on a screen.
+    pub scene: bool,
 }
 
 /// What was made. Nothing is written anywhere: that's the front-end's.
 #[derive(Debug, Default)]
 pub struct Generated {
     pub files: Vec<File>,
+    /// What to draw on a screen, if that was asked for.
+    pub scenes: Vec<Scene>,
     /// Empty unless an audit was asked for, or it found nothing.
     pub spots: Vec<Spot>,
     /// How many findings the objects' `skip_audit` passed over.
@@ -115,6 +125,7 @@ struct Made {
     name: String,
     pieces: Vec<Piece>,
     files: Vec<File>,
+    scene: Option<Scene>,
     laid: Option<Laid>,
     spots: Vec<Spot>,
     skipped: usize,
@@ -125,6 +136,7 @@ struct Made {
 /// What came of arranging one view.
 struct Shown {
     files: Vec<File>,
+    scene: Option<Scene>,
     fits: Vec<Fit>,
 }
 
@@ -189,7 +201,11 @@ pub fn generate<K: Kernel + Send + 'static>(
         let failed = failed(name);
         progress(Progress::Drawing { name: name.clone() });
         let draw = Draw::new(kernels());
-        let pieces = (object.draw)(&draw).map_err(&failed)?;
+        let pieces = match request.drawn.get(name) {
+            Some(drawn) => pieces::read(&draw, drawn),
+            None => (object.draw)(&draw),
+        }
+        .map_err(&failed)?;
         let mut files = Vec::new();
         if want.step {
             files.push(step(&draw, name, &pieces).map_err(&failed)?);
@@ -200,6 +216,17 @@ pub fn generate<K: Kernel + Send + 'static>(
                 bytes: pieces::keep(&pieces).map_err(&failed)?,
             });
         }
+        if want.drawn {
+            files.push(File {
+                name: format!("{name}.drawn"),
+                bytes: pieces::write(&pieces).map_err(&failed)?,
+            });
+        }
+        // A view's own scene shows what it uses, so only what's named has one.
+        let scene = match want.scene && named(name) {
+            true => Some(Scene::of(name, &pieces).map_err(&failed)?),
+            false => None,
+        };
         let laid = match want.orca {
             true => Some(Laid::new(&draw, design, object, &pieces).map_err(&failed)?),
             false => None,
@@ -232,6 +259,7 @@ pub fn generate<K: Kernel + Send + 'static>(
             name: name.clone(),
             pieces,
             files,
+            scene,
             laid,
             spots,
             skipped,
@@ -253,6 +281,7 @@ pub fn generate<K: Kernel + Send + 'static>(
     let mut laid = Vec::new();
     for made in made {
         generated.files.extend(made.files);
+        generated.scenes.extend(made.scene);
         laid.extend(made.laid);
         generated.spots.extend(made.spots);
         generated.skipped += made.skipped;
@@ -317,7 +346,11 @@ pub fn generate<K: Kernel + Send + 'static>(
             false => Vec::new(),
         };
         progress(Progress::Drawn { name: name.clone() });
-        Ok::<_, Error>(Shown { files, fits })
+        let scene = match want.scene {
+            true => Some(Scene::of(name, &pieces).map_err(&failed)?),
+            false => None,
+        };
+        Ok::<_, Error>(Shown { files, scene, fits })
     };
     let shown: Vec<Shown> = views
         .par_iter()
@@ -325,6 +358,7 @@ pub fn generate<K: Kernel + Send + 'static>(
         .collect::<Result<_, _>>()?;
     for shown in shown {
         generated.files.extend(shown.files);
+        generated.scenes.extend(shown.scene);
         generated.fits.extend(shown.fits);
     }
     Ok(generated)

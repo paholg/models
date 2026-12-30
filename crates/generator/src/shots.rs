@@ -51,7 +51,7 @@ struct Sat {
 }
 
 /// The sides of a mesh's triangles where it turns sharply, or isn't closed.
-fn creases(mesh: &Mesh) -> Vec<[DVec3; 2]> {
+pub(crate) fn creases(mesh: &Mesh) -> Vec<[DVec3; 2]> {
     // Corners at one place are one, whatever the mesh calls them.
     let mut places: HashMap<[i64; 3], u32> = HashMap::new();
     let welded: Vec<u32> = mesh

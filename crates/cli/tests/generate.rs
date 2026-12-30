@@ -1,5 +1,7 @@
 //! Generating, of the card box: from a request to its files, in brepkit.
 
+use std::collections::BTreeMap;
+
 use generator::{Error, Outputs, PROJECTS, Printer, Progress, Request, generate};
 use glam::DVec3;
 use kernel_brepkit::Brepkit;
@@ -24,6 +26,7 @@ fn request(params: Value, only: Option<&[&str]>) -> Request<'static> {
             ..Outputs::default()
         },
         looks: Vec::new(),
+        drawn: BTreeMap::new(),
     }
 }
 

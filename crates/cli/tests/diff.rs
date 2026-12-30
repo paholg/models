@@ -29,6 +29,7 @@ fn pieces(params: Value) -> BTreeMap<String, Vec<Kept>> {
             ..Outputs::default()
         },
         looks: Vec::new(),
+        drawn: BTreeMap::new(),
     };
     let made = generate(&request, Brepkit::new, &|_| {}).unwrap();
     let object = |file: &generator::File| {

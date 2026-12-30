@@ -1,8 +1,9 @@
 //! Profiles from text: a font's glyphs, set in a line.
 //!
-//! Fonts are the system's, found by family and style.
+//! Fonts are the system's, found by family and style, and those a front-end
+//! adds: a browser gives a page no system fonts.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, LazyLock, PoisonError, RwLock, RwLockReadGuard};
 
 use fontdb::{Database, Family, Query, Weight};
 use glam::DVec2;
@@ -20,13 +21,23 @@ pub enum FontStyle {
     BoldItalic,
 }
 
-fn fonts() -> &'static Database {
-    static FONTS: OnceLock<Database> = OnceLock::new();
-    FONTS.get_or_init(|| {
-        let mut fonts = Database::new();
-        fonts.load_system_fonts();
-        fonts
-    })
+static FONTS: LazyLock<RwLock<Database>> = LazyLock::new(|| {
+    let mut fonts = Database::new();
+    fonts.load_system_fonts();
+    RwLock::new(fonts)
+});
+
+fn fonts() -> RwLockReadGuard<'static, Database> {
+    FONTS.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Adds a font file's fonts to those that text is found in.
+pub fn add_font(file: Vec<u8>) {
+    let source = fontdb::Source::Binary(Arc::new(file));
+    FONTS
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .load_font_source(source);
 }
 
 /// A glyph's outline, scaled and moved along the line.

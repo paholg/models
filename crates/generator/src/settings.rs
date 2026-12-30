@@ -5,10 +5,11 @@
 //! on top, which is only passed on, for a front-end to show.
 
 use bon::Builder;
+use serde::{Deserialize, Serialize};
 
 /// Settings the model needs. Each is unset unless a project sets it, with a
 /// comment saying why; fields are added as projects need them.
-#[derive(Builder, Debug, Clone, Default, PartialEq)]
+#[derive(Builder, Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct OrcaSettings {
     pub layer_height: Option<f64>,
     pub initial_layer_print_height: Option<f64>,
@@ -41,7 +42,7 @@ pub struct OrcaSettings {
     pub pauses: Vec<f64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SurfacePattern {
     Concentric,
     Monotonic,
@@ -51,14 +52,14 @@ pub enum SurfacePattern {
     HilbertCurve,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WallSequence {
     InnerOuter,
     OuterInner,
     InnerOuterInner,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WallGenerator {
     Classic,
     Arachne,
