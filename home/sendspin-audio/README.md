@@ -38,6 +38,47 @@ fitting the jacks: `WORK`, `NUT_SIDE` and `rca_pitch` set how much.
 * To open the case, put a blade or a fingernail in the notch at the top of
   the USB wall and lift the lid.
 
+## Wiring
+
+The wiring is that of the analog version of
+[SendspinZero](https://github.com/RealDeco/SendspinZero), with the three
+RCA jacks added. The picture shows the boards from above as they lie in the
+case, component side up, and not to scale. On each jack the ring is the
+ground tab and the dot is the center pin, and dashed lines are ground. The
+colors are the picture's own, not those of any wire.
+
+![The wires between the ESP32, the DAC and the three RCA jacks](wiring.svg)
+
+| From                | To                          | What it carries |
+| ------------------- | --------------------------- | --------------- |
+| ESP32 3V3           | DAC VIN                     | Power           |
+| ESP32 GND           | DAC GND                     | Ground          |
+| ESP32 4             | DAC LCK                     | Word clock      |
+| ESP32 5             | DAC BCK                     | Bit clock       |
+| ESP32 6             | DAC DIN                     | Audio data      |
+| DAC L               | Left jack's center pin      | Left audio      |
+| DAC G, beside L     | Left jack's ground tab      | Ground          |
+| DAC R               | Right jack's center pin     | Right audio     |
+| DAC G, beside R     | Right jack's ground tab     | Ground          |
+| ESP32 7, by 390 ohm | S/PDIF jack's center pin    | S/PDIF          |
+| Right jack's tab    | S/PDIF jack's ground tab    | Ground          |
+
+* The Left jack is the one behind the DAC, which is on the left for someone
+  who faces the back of the case. The assembly view names the two the other
+  way round.
+* The 390 ohm resistor is soldered to the S/PDIF jack's center pin, and
+  the wire from the ESP32 to the resistor's other leg. With a 75 ohm load
+  it makes the 0.5 V that S/PDIF over coax expects. The left and right
+  jacks take no resistor.
+* The S/PDIF jack takes its ground from the Right jack's tab, so that no
+  pad on a board has two wires soldered to it.
+* The DAC stays silent without its solder bridges: on the back, H1L to L,
+  H2L to L, H3L to H and H4L to L, and on the front, the bridge beside SCK.
+* SendspinZero's digital firmware sends S/PDIF on pin 4, which the DAC's
+  LCK uses here. S/PDIF on pin 7 needs an ESPHome config with
+  `i2s_dout_pin: GPIO7` and `spdif_mode: true`. Whether one firmware can
+  drive the DAC and S/PDIF together has not been tried.
+
 ## Measures
 
 The boards and the RCA jacks were measured with calipers.
