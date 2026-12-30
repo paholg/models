@@ -17,7 +17,7 @@
 
 ## Sendspin audio case
 
-- Print, and try the snaps and how the boards sit
+- Print again, and try whether the lid stays on and still pries off
 
 ## Lattices (gcode/lattice)
 

@@ -16,10 +16,11 @@
 //! wires soldered to their tops, and the case is larger than its parts
 //! need, to leave room for those wires and for fitting the jacks.
 //!
-//! The lid is a plate with a lip that goes inside the tray's walls. A ridge
-//! on each side of the lip snaps into a groove in the tray's side walls. A
-//! notch in the top of the USB wall lets a blade under the lid to pry it
-//! off again.
+//! The lid is a plate with a lip that goes inside all four of the tray's
+//! walls, with gaps in it for the nuts of the jacks. Thin crush ribs on the
+//! lip press on the walls, so the lid can't slide or rattle. Ridges on the
+//! lip snap into grooves in the walls. A notch in the top of the USB wall
+//! lets a blade under the lid to pry it off again.
 //!
 //! The name is inlaid in the lid's top, flush, in a second color.
 //!
@@ -162,30 +163,49 @@ const NUT_SIDE: f64 = 1.5;
 
 // The lid's lip and its snaps
 
-const LIP_T: f64 = 1.2;
+const LIP_T: f64 = 1.6;
 const LIP_H: f64 = 4.0;
 /// How far the lip's bottom edges lean in, to lead it into the base.
 const LIP_LEAN: f64 = 0.3;
-/// The gap between the lip and the walls. The fences leave the boards the
-/// same room.
-const LIP_GAP: f64 = 0.15;
-/// The lip stops this far short of the RCA wall, clear of the jacks' nuts.
-const LIP_SHORT: f64 = 5.0;
+/// The gap between the lip and the walls. The lip's crush ribs fill it.
+const LIP_GAP: f64 = 0.1;
+/// How far the walls squash each crush rib on the lip.
+const LIP_CRUSH: f64 = 0.1;
+/// How far a crush rib is from the end of its stretch of the lip. It is
+/// small so that the rib stands clear of the snap's groove.
+const LIP_RIB_FROM_END: f64 = 1.4;
+/// A stretch of the lip shorter than this has one crush rib in its middle,
+/// and no snap, since a snap's groove would run into the ribs beside it.
+const LIP_SHORT: f64 = 11.0;
+/// A stretch of the lip shorter than this has no crush rib either.
+const LIP_LEAST: f64 = 2.0;
 /// The room between a jack's washer and the floor, the lid, and the lid's
 /// lip.
 const NUT_ROOM: f64 = 0.5;
 /// How far a snap's ridge stands out from the lip. Less the lip's gap, this
 /// is how far the ridge catches in its groove.
-const SNAP: f64 = 0.55;
-/// The height of the flat top of a ridge. Its sides slope at 45 degrees, so
-/// the lid goes on and comes off with the same push.
+const SNAP: f64 = 0.7;
+/// The height of the flat top of a ridge.
 const SNAP_FLAT: f64 = 0.6;
-/// A ridge's middle, below the lid's underside.
-const SNAP_DOWN: f64 = 2.4;
-/// A ridge's length, as a share of the side of the lip that it is on.
+/// The top of that flat, below the lid's underside.
+const SNAP_DOWN: f64 = 1.8;
+/// How much a ridge's upper side, which holds the lid on, rises for each mm
+/// it goes back to the lip. It is much flatter than 45 degrees, so that the
+/// lid is hard to pull off, but it still slopes, so that it prints without
+/// support and the lid can be pried off.
+const SNAP_HOLD: f64 = 0.6;
+/// The same for a ridge's lower side, which leads the ridge into the base.
+/// It is steeper than 45 degrees, so that the lid goes on more easily than
+/// it comes off.
+const SNAP_LEAD: f64 = 1.3;
+/// How much lower a groove's upper side is than the side of the ridge that
+/// bears on it. The overlap makes the wall push on the slope of the ridge,
+/// which pulls the lid down onto the base.
+const SNAP_PULL: f64 = 0.1;
+/// A ridge's length, as a share of the stretch of the lip that it is on.
 const SNAP_SHARE: f64 = 0.5;
 /// A groove is this much longer than its ridge at each end, and this much
-/// taller above and below.
+/// taller below.
 const GROOVE_MORE: f64 = 0.15;
 
 // The notch to pry the lid off by
@@ -429,6 +449,52 @@ impl Board {
     }
 }
 
+/// One of the case's four walls.
+#[derive(Debug, Clone, Copy)]
+struct Wall {
+    /// Makes the plane along the wall at a depth: `across` or `along`.
+    plane: fn(f64) -> Plane,
+    /// The depth of the wall's inner face.
+    face: f64,
+    /// +1 or -1, the way out of the case.
+    out: f64,
+}
+
+/// A straight stretch of the lid's lip.
+#[derive(Debug, Clone, Copy)]
+struct Stretch {
+    /// The wall that the stretch is beside.
+    wall: Wall,
+    /// The ends of the stretch, along its wall.
+    ends: [f64; 2],
+}
+
+impl Stretch {
+    fn length(&self) -> f64 {
+        self.ends[1] - self.ends[0]
+    }
+
+    /// The ends of the flat top of the snap's ridge, along the wall, if the
+    /// stretch is long enough for a snap.
+    fn snap(&self) -> Option<[f64; 2]> {
+        let [a, b] = self.ends;
+        let from_end = (1.0 - SNAP_SHARE) / 2.0 * self.length();
+        (self.length() >= LIP_SHORT).then_some([a + from_end, b - from_end])
+    }
+
+    /// Where the crush ribs are, along the wall.
+    fn ribs(&self) -> Vec<f64> {
+        let [a, b] = self.ends;
+        if self.length() < LIP_LEAST {
+            Vec::new()
+        } else if self.length() < LIP_SHORT {
+            vec![(a + b) / 2.0]
+        } else {
+            vec![a + LIP_RIB_FROM_END, b - LIP_RIB_FROM_END]
+        }
+    }
+}
+
 /// The case's measures, worked out from its parameters.
 #[derive(Debug, Clone, PartialEq)]
 struct Case {
@@ -574,36 +640,65 @@ impl Case {
         [left - self.p.rca_pitch, left]
     }
 
-    /// The center of the S/PDIF jack, along the case. It is as near the
-    /// RCA wall as it can be, so that the lid's lip beside it is long.
+    /// The center of the S/PDIF jack, along the case. It is in the middle of
+    /// the room between the ESP32's finger and the RCA wall, which leaves
+    /// room for the lid's lip to go round the corner behind it.
     fn spdif_y(&self) -> f64 {
-        self.l - self.wide / 2.0 - NUT_SIDE
+        let finger_end = self.esp.y_end - self.p.board_clear - FINGER_ON + FINGER[1];
+        let nearest = finger_end + WORK + self.wide / 2.0;
+        let furthest = self.l - self.wide / 2.0 - NUT_SIDE;
+        (nearest + furthest) / 2.0
     }
 
-    /// Where the lid's lip ends along the side wall on `side`, which is -1
-    /// for the S/PDIF jack's side and +1 for the other. The lip stops short
-    /// of the nuts of the jacks.
-    fn lip_end(&self, side: f64) -> f64 {
-        if side < 0.0 {
-            self.spdif_y() - self.wide / 2.0 - NUT_ROOM
-        } else {
-            self.l - LIP_SHORT
+    /// Half the width of the gap in the lid's lip for a jack. The lip only
+    /// reaches down beside the upper part of the jack's washer, where the
+    /// washer is narrower than at its middle.
+    fn jack_gap(&self) -> f64 {
+        let r = self.wide / 2.0 + NUT_ROOM;
+        let up = (self.z_rim - LIP_H - self.rca_z).max(0.0);
+        (r * r - up * up).sqrt()
+    }
+
+    /// The ends of the gap in the lid's lip over the USB receptacle, if the
+    /// receptacle stands higher than the lip's bottom.
+    fn usb_gap(&self) -> Option<[f64; 2]> {
+        let usb = self.usb();
+        let half = USB_SHELL[0] / 2.0 + USB_CLEAR + 1.0;
+        (usb.y + USB_SHELL[1] / 2.0 + USB_CLEAR + 0.3 > self.z_rim - LIP_H)
+            .then_some([usb.x - half, usb.x + half])
+    }
+
+    /// The straight stretches of the lid's lip, between its corners and the
+    /// gaps in it. The short bit of the lip between the left jack and the
+    /// corner beside it is left out, since it has no room for a rib.
+    fn stretches(&self) -> Vec<Stretch> {
+        let wall = |plane, face, out| Wall { plane, face, out };
+        let x = self.w / 2.0 - LIP_GAP;
+        let (y0, y1) = (LIP_GAP, self.l - LIP_GAP);
+        let gap = self.jack_gap();
+        let [right, left] = self.rca_xs();
+        let usb = wall(across, 0.0, -1.0);
+        let rca = wall(across, self.l, 1.0);
+        let spdif = wall(along, -self.w / 2.0, -1.0);
+        let mut all = vec![
+            (spdif, [y0, self.spdif_y() - gap]),
+            (spdif, [self.spdif_y() + gap, y1]),
+            (wall(along, self.w / 2.0, 1.0), [y0, y1]),
+            (rca, [-x, right - gap]),
+            (rca, [right + gap, left - gap]),
+        ];
+        match self.usb_gap() {
+            Some([a, b]) => all.extend([(usb, [-x, a]), (usb, [b, x])]),
+            None => all.push((usb, [-x, x])),
         }
+        all.into_iter()
+            .map(|(wall, ends)| Stretch { wall, ends })
+            .collect()
     }
 
     /// The center of the USB receptacle: its x and its z.
     fn usb(&self) -> DVec2 {
         dvec2(self.esp.center_x(), self.esp.z_top + USB_ABOVE_BOARD)
-    }
-
-    /// The ends of the ridge of the snap on `side`, along the case.
-    fn snap_y(&self, side: f64) -> [f64; 2] {
-        let lip = self.lip_end(side) - LIP_GAP;
-        let middle = LIP_GAP + lip / 2.0;
-        [
-            middle - SNAP_SHARE * lip / 2.0,
-            middle + SNAP_SHARE * lip / 2.0,
-        ]
     }
 
     fn said(&self) -> String {
@@ -650,23 +745,55 @@ impl Drawing<'_> {
         self.draw.loft(&sections)
     }
 
-    /// A snap's ridge, or the groove for it if `more` is not zero: a flat
-    /// with four sloping sides, standing out from the plane along the case
-    /// at `x` toward the wall on `side`. It starts `PAST` behind that plane.
-    fn snap(&self, x: f64, side: f64, height: f64, more: f64) -> Result<Solid, Failed> {
-        let [y0, y1] = self.of.snap_y(side);
-        let z = self.of.z_rim - SNAP_DOWN;
-        let section = |out: f64| {
-            // The sides slope at 45 degrees, so the ridge is as much
-            // smaller all round as it is further out.
-            let grow = height - out + more;
-            rect(
-                dvec2(y0 - grow, z - SNAP_FLAT / 2.0 - grow),
-                dvec2(y1 + grow, z + SNAP_FLAT / 2.0 + grow),
-            )
-            .on(along(x + side * out))
+    /// The ridge of a stretch's snap, or the groove for it: a flat with four
+    /// sloping sides, standing out toward the wall. It starts `PAST` behind
+    /// the face of the lip, or of the wall for a groove.
+    fn snap(&self, stretch: &Stretch, groove: bool) -> Result<Option<Solid>, Failed> {
+        let Some([a, b]) = stretch.snap() else {
+            return Ok(None);
         };
-        self.draw.loft(&[section(-PAST), section(height)])
+        let Wall { plane, face, out } = stretch.wall;
+        let high = self.of.z_rim - SNAP_DOWN;
+        // The groove is as deep as the ridge is high, but starts at the wall
+        // and not at the lip, so it is deeper than the ridge reaches by the
+        // lip's gap. That gap would also raise the groove's upper side.
+        let (start, more, lower) = if groove {
+            (face, GROOVE_MORE, SNAP_PULL + SNAP_HOLD * LIP_GAP)
+        } else {
+            (face - out * LIP_GAP, 0.0, 0.0)
+        };
+        let section = |reach: f64| {
+            let back = SNAP - reach;
+            rect(
+                dvec2(a - back - more, high - SNAP_FLAT - SNAP_LEAD * back - more),
+                dvec2(b + back + more, high + SNAP_HOLD * back - lower),
+            )
+            .on(plane(start + out * reach))
+        };
+        self.draw.loft(&[section(-PAST), section(SNAP)]).map(Some)
+    }
+
+    /// A crush rib: a thin upright ridge that comes to a point. `at` is the
+    /// middle of its foot on the face it stands on, and `toward` is the way
+    /// it points. `sections` lists its heights, from low to high, and how
+    /// far it stands out at each.
+    fn rib(&self, at: DVec2, toward: DVec2, sections: &[(f64, f64)]) -> Result<Solid, Failed> {
+        let along = toward.perp() * RIB_W / 2.0;
+        let sections: Vec<_> = sections
+            .iter()
+            .map(|&(z, proud)| {
+                let foot = at - toward * PAST;
+                let plan = [
+                    foot - along,
+                    foot + along,
+                    at + along,
+                    at + toward * proud,
+                    at - along,
+                ];
+                Profile::polygon_wound(&plan).0.on(level(z))
+            })
+            .collect();
+        self.draw.loft(&sections)
     }
 
     // The base
@@ -685,29 +812,17 @@ impl Drawing<'_> {
         // to the other side.
         let proud = 2.0 * self.of.p.board_clear + CRUSH;
         for (at, toward) in board.ribs() {
-            let along = toward.perp() * RIB_W / 2.0;
-            let section = |z: f64, proud: f64| {
-                let foot = [at - toward * PAST, at, at + toward * proud];
-                let plan = [
-                    foot[0] - along,
-                    foot[0] + along,
-                    foot[1] + along,
-                    foot[2],
-                    foot[1] - along,
-                ];
-                Profile::polygon_wound(&plan).0.on(level(z))
-            };
             // The top's point stands a little off the fence's face, since a
             // section with three points in a line can't be lofted, and one
             // nearly so leaves faces too small to print. The rib
             // starts lower than its fence and ends lower, since brepkit
             // refuses to fuse solids whose ends are level.
             let (low, high) = (z0 - 0.2, top - 0.1);
-            parts.push(self.draw.loft(&[
-                section(low, proud),
-                section(high - RIB_LEAD, proud),
-                section(high, 0.1),
-            ])?);
+            parts.push(self.rib(
+                at,
+                toward,
+                &[(low, proud), (high - RIB_LEAD, proud), (high, 0.1)],
+            )?);
         }
         Ok(parts)
     }
@@ -789,18 +904,18 @@ impl Drawing<'_> {
         let hole = Profile::circle(dvec2(of.spdif_y(), of.rca_z), of.p.rca_hole / 2.0);
         let side = -of.w / 2.0;
         cuts.push(self.through(&hole, along, side, side - WALL, true)?);
-        for side in [-1.0, 1.0] {
-            cuts.push(self.snap(side * of.w / 2.0, side, SNAP, GROOVE_MORE)?);
+        for stretch in of.stretches() {
+            cuts.extend(self.snap(&stretch, true)?);
         }
         self.draw.fuse(&body)?.cut_all(&cuts)
     }
 
     // The lid
 
-    /// The lip, seen from above: along the USB wall and both side walls,
-    /// its ends and corners rounded. It leaves a gap over the USB
-    /// receptacle, if that stands higher than the lip's bottom, and ends
-    /// sooner on the S/PDIF jack's side than on the other.
+    /// The lip, seen from above: along all four walls, its ends and corners
+    /// rounded, with a gap for each jack, and one over the USB receptacle if
+    /// that needs it. The parts of the lip along the RCA wall stop the lid
+    /// from sliding that way.
     fn lip(&self) -> Result<Profile, Failed> {
         let of = self.of;
         let middle = dvec2(0.0, of.l / 2.0);
@@ -812,20 +927,20 @@ impl Drawing<'_> {
         let mut lip = rrect(middle, outer, r)
             .difference(&rrect(middle, inner, r))?
             .difference(&rect(
-                dvec2(-of.w, of.lip_end(1.0)),
-                dvec2(of.w, of.l + PAST),
-            ))?
-            .difference(&rect(
-                dvec2(-of.w, of.lip_end(-1.0)),
-                dvec2(0.0, of.l + PAST),
+                dvec2(-of.w, of.spdif_y() - of.jack_gap()),
+                dvec2(
+                    LIP_GAP + LIP_T + PAST - of.w / 2.0,
+                    of.spdif_y() + of.jack_gap(),
+                ),
             ))?;
-        let usb = of.usb();
-        if usb.y + USB_SHELL[1] / 2.0 + USB_CLEAR + 0.3 > of.z_rim - LIP_H {
-            let gap = USB_SHELL[0] / 2.0 + USB_CLEAR + 1.0;
+        for x in of.rca_xs() {
             lip = lip.difference(&rect(
-                dvec2(usb.x - gap, -PAST),
-                dvec2(usb.x + gap, LIP_GAP + LIP_T + PAST),
+                dvec2(x - of.jack_gap(), of.l - LIP_GAP - LIP_T - PAST),
+                dvec2(x + of.jack_gap(), of.l + PAST),
             ))?;
+        }
+        if let Some([a, b]) = of.usb_gap() {
+            lip = lip.difference(&rect(dvec2(a, -PAST), dvec2(b, LIP_GAP + LIP_T + PAST)))?;
         }
         lip.offset(-r)?.offset(r)
     }
@@ -846,8 +961,30 @@ impl Drawing<'_> {
             self.draw.up(&lip, z_lean, of.z_rim + PAST - z_lean)?,
             self.draw.taper(&lip.on(level(z_lean)), -LIP_LEAN, 45.0)?,
         ];
-        for side in [-1.0, 1.0] {
-            parts.push(self.snap(side * (of.w / 2.0 - LIP_GAP), side, SNAP, 0.0)?);
+        for stretch in of.stretches() {
+            parts.extend(self.snap(&stretch, false)?);
+            let Wall { plane, face, out } = stretch.wall;
+            let plane = plane(face - out * LIP_GAP);
+            // The plane's origin is on the lip's face, and the lip's face is
+            // square to the axis that the origin is on.
+            let toward = out
+                * if plane.x == DVec3::X {
+                    DVec2::Y
+                } else {
+                    DVec2::X
+                };
+            // The rib's ends are not level with the lip's, since brepkit
+            // refuses to fuse solids whose ends are level.
+            let (low, high) = (z_lean + 0.1, of.z_rim + PAST - 0.2);
+            let proud = LIP_GAP + LIP_CRUSH;
+            for along in stretch.ribs() {
+                let at = (plane.origin + along * plane.x).truncate();
+                parts.push(self.rib(
+                    at,
+                    toward,
+                    &[(low, 0.05), (low + RIB_LEAD, proud), (high, proud)],
+                )?);
+            }
         }
         // The fingers, their ends' edges leaning in as the lip's do.
         for board in [&of.esp, &of.dac] {
@@ -1019,6 +1156,7 @@ impl Project for SendspinAudio {
         let base_color = color.clone();
         // Inside the case, between the floor and the lid.
         let (z_in, z_rim) = (FLOOR + 0.1, of.z_rim);
+        let (half_w, l) = (of.w / 2.0, of.l);
         let inside = move |found: &Finding| found.kind == Kind::Sharp && found.high > z_in;
         Ok(Design {
             objects: vec![
@@ -1098,7 +1236,21 @@ impl Project for SendspinAudio {
                     count: 1,
                     settings: OrcaSettings::default(),
                     tuning: Vec::new(),
-                    skip_audit: Vec::new(),
+                    skip_audit: vec![Skip::new(
+                        "The lip's crush ribs must be sharp for the walls to squash them, and \
+                         the ends of the snaps' ridges are about 1 mm long and hidden in the \
+                         walls' grooves",
+                        move |found, _| {
+                            // Further out than the lip's own face.
+                            let out = found.at.x.abs() > half_w - LIP_GAP + 0.01
+                                || found.at.y < LIP_GAP - 0.01
+                                || found.at.y > l - LIP_GAP + 0.01;
+                            found.kind == Kind::Sharp
+                                && out
+                                && found.high < z_rim + 1e-3
+                                && found.low > z_rim - LIP_H
+                        },
+                    )],
                 },
             ],
             views: vec![View {
@@ -1136,11 +1288,41 @@ mod tests {
         // The S/PDIF jack stops short of the right jack.
         let tip = -case.w / 2.0 + case.p.rca_depth;
         assert!(tip < case.rca_xs()[0] - case.p.rca_hole / 2.0);
-        // The S/PDIF jack's washer is behind the ESP32's finger, and the
-        // lid's lip ends before the washer.
-        assert!(case.lip_end(-1.0) > case.esp.y_end + 2.0);
+        // The S/PDIF jack's washer is behind the ESP32's finger.
+        assert!(case.spdif_y() - case.wide / 2.0 > case.esp.y_end + 2.0);
         // The boards' pockets don't reach each other's fences.
         assert!(case.esp.x_mid + FENCE_T < case.dac.x_mid - FENCE_T);
+    }
+
+    #[test]
+    fn the_lid_bears_on_every_wall_and_snaps_into_every_wall() {
+        let case = Case::new(&Params::default()).unwrap();
+        let stretches = case.stretches();
+        for (face, out) in [
+            (-case.w / 2.0, -1.0),
+            (case.w / 2.0, 1.0),
+            (0.0, -1.0),
+            (case.l, 1.0),
+        ] {
+            let on = |s: &&Stretch| s.wall.face == face && s.wall.out == out;
+            assert!(stretches.iter().filter(on).any(|s| s.snap().is_some()));
+            let ribs: usize = stretches.iter().filter(on).map(|s| s.ribs().len()).sum();
+            assert!(ribs >= 2, "{ribs} ribs on the wall at {face}");
+        }
+        // The lip goes round the corner behind the S/PDIF jack, with a crush
+        // rib on both sides of the corner.
+        let corner = stretches
+            .iter()
+            .find(|s| s.wall.face == -case.w / 2.0 && s.ends[0] > case.spdif_y())
+            .unwrap();
+        assert!(corner.length() > 5.0 && corner.ribs().len() == 1);
+        // Each groove, at its widest, stays clear of the ribs beside it.
+        for stretch in &stretches {
+            if let Some([a, _]) = stretch.snap() {
+                let groove = a - SNAP - GROOVE_MORE;
+                assert!(groove > stretch.ribs()[0] + RIB_W / 2.0 + 0.2);
+            }
+        }
     }
 
     #[test]
