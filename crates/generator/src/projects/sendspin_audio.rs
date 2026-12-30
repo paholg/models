@@ -1,4 +1,4 @@
-//! A snap-together case for a Sendspin audio player: an ESP32-S3-Zero and a
+//! A snap-together case for a Sendspin audio player: an ESP32-S3 SuperMini and a
 //! PCM5102A DAC board side by side, the ESP32's USB-C port through one end
 //! wall, the left and right panel-mount RCA jacks through the other end
 //! wall, and the S/PDIF RCA jack by itself through the side wall beside
@@ -7,9 +7,9 @@
 //! The base is a tray. Each board lies in it on four posts under its
 //! corners, between fences that keep it from sliding. The ESP32's near end
 //! is held down by its USB receptacle, which sits in its hole in the wall,
-//! and the DAC's near end goes under two catches on the wall. A finger
-//! that stands down from the lid presses on the far end of each board, so
-//! the boards are held once the lid is on, and lift out once it is off.
+//! and the DAC's near end goes under two catches on the wall. Behind the far
+//! end of each board stand two clips, which bend back as the board is
+//! pressed in and then hold it down with a nub over its edge.
 //!
 //! The DAC lies with its unused 3.5 mm jack, which sticks out past one long
 //! edge of its board, toward the case's wall. The boards are joined by
@@ -62,10 +62,11 @@ const LEAD_IN: f64 = 0.4;
 
 // The boards. Both lie component side up, a short end against the USB
 // wall. Their sizes were measured with calipers on the boards themselves.
-// Where the USB receptacle and the antenna are on the ESP32 is from
-// Waveshare's drawing and 3D model of it.
+// Where the USB receptacle is on the ESP32 is from Waveshare's drawing and 3D
+// model of the ESP32-S3-Zero, a similar board. A SuperMini's receptacle fits
+// the hole drawn from them.
 
-/// The ESP32-S3-Zero: across, and along from its USB end.
+/// The ESP32-S3 SuperMini: across, and along from its USB end.
 const ESP: [f64; 2] = [18.0, 23.4];
 /// How far the USB receptacle sticks out past the end of the ESP32's board.
 /// It is as much as the wall's thickness, so the receptacle's end is about
@@ -123,30 +124,32 @@ const RIB_LEAD: f64 = 0.5;
 /// How far a crush rib is from the corner of the pocket.
 const RIB_FROM_CORNER: f64 = 2.0;
 
-// The fingers and catches that hold the boards down
+// The clips and catches that hold the boards down
 
-/// A finger's size: across the case, and along it. A finger stands down
-/// from the lid onto the far end of a board.
-const FINGER: [f64; 2] = [4.0, 3.0];
-/// How much of a finger's length is over its board. The rest is past the
-/// board's end, so that the finger presses on the bare edge of the board.
-const FINGER_ON: f64 = 0.8;
-/// The radius of a finger's upright edges.
-const FINGER_R: f64 = 0.6;
-/// Where the ESP32's finger is: from where to where, measured from the
-/// side of the board's pocket at the case's wall. The ESP32's antenna is
-/// on its far end, further from that side, and its last pads are at the
-/// corners, and the finger comes down between them.
-const ESP_FINGER: [f64; 2] = [3.6, 7.6];
-/// Where the DAC's finger is, measured the same way. It is past the 3.5 mm
-/// jack, and short of the row of holes along the board's other edge.
-const DAC_FINGER: [f64; 2] = [9.5, 13.5];
-/// The gap between a catch and the top of the board under it.
+/// A clip's width. A clip is an upright strip that stands on the floor
+/// behind the far end of a board, with a nub over the board's edge.
+const CLIP_W: f64 = 3.0;
+/// A clip's thickness. It is two lines of a 0.4 mm nozzle, so that the clip
+/// bends rather than breaks.
+const CLIP_T: f64 = 0.8;
+/// From each side of a board's pocket to the clip nearest to it. The clips
+/// clear the fences at the corners, and leave the middle of the ESP32's far
+/// end free for the antenna.
+const CLIP_FROM_SIDE: f64 = 3.6;
+/// How far a nub reaches over a board that is pushed against the USB wall.
+/// The clip bends by this much as the board goes in. More would strain the
+/// ESP32's clips, which are only about 4 mm tall, past what PLA takes.
+const NUB: f64 = 0.35;
+/// The height of the nub's upright face, below the slope that leads the
+/// board in.
+const NUB_FACE: f64 = 0.3;
+/// The height of that slope.
+const NUB_LEAD: f64 = 0.8;
+/// The room behind each board for its clips and fences, and for bending
+/// the clips back to take the board out.
+const BEHIND: f64 = 2.2;
+/// The gap between a catch or a nub and the top of the board under it.
 const HOLD_GAP: f64 = 0.15;
-/// How far a finger's end is below the top of its board, as drawn. The
-/// lid bends by this much when it is closed, so that the finger presses on
-/// the board and the board does not rattle.
-const FINGER_PRESS: f64 = 0.1;
 /// How far a catch reaches from the USB wall over the DAC, its width, and
 /// its height. A catch is narrow because the wires are soldered to a row
 /// of holes along that end of the DAC, which starts 2 mm from each corner.
@@ -155,7 +158,7 @@ const CATCH: [f64; 3] = [0.8, 1.2, 1.2];
 // Room to work in
 
 /// The room left between the ends of the RCA jacks and what holds the
-/// boards, for the wires and for fingers.
+/// boards, for the wires and for a person's fingers.
 const WORK: f64 = 3.0;
 /// The room between a jack's washer and the wall beside it, for the tool
 /// that turns the nut.
@@ -268,7 +271,7 @@ pub struct Params {
     /// their solder tab, of which a 1 mm washer and the wall take 2.6 mm.
     #[schemars(range(min = 5.0, max = 30.0))]
     pub rca_depth: f64,
-    /// The thickness of the ESP32-S3-Zero's board.
+    /// The thickness of the ESP32-S3 SuperMini's board.
     #[schemars(range(min = 0.6, max = 2.0))]
     pub esp_thickness: f64,
     /// The thickness of the DAC's board.
@@ -360,9 +363,6 @@ struct Board {
     /// The heights of the board's underside and of its top.
     z_under: f64,
     z_top: f64,
-    /// The lid's finger on the board's far end: from where to where across
-    /// the case.
-    finger: [f64; 2],
     /// Whether the board's near end is held by catches on the USB wall. The
     /// ESP32's is held by its USB receptacle instead.
     catches: bool,
@@ -540,10 +540,10 @@ impl Case {
         // short of the right jack, which reaches in from the RCA wall.
         let jacks = p.rca_depth + NUT_SIDE + p.rca_hole / 2.0 + p.rca_pitch + wide / 2.0 + NUT_SIDE;
         let w = boards.max(p.rca_pitch + wide + 2.0 * NUT_SIDE).max(jacks);
-        // Behind each board is its finger. The left and right jacks are
-        // behind the longer board's finger, and the S/PDIF jack's washer
+        // Behind each board are its clips. The left and right jacks are
+        // behind the longer board's clips, and the S/PDIF jack's washer
         // is behind the ESP32's.
-        let behind = c + FINGER[1] - FINGER_ON + WORK;
+        let behind = c + BEHIND + WORK;
         let l = (ESP[1].max(DAC[1]) + c + behind + p.rca_depth)
             .max(ESP[1] + c + behind + wide + NUT_ROOM + NUT_SIDE);
         let rca_z = FLOOR + wide / 2.0 + NUT_ROOM;
@@ -566,10 +566,9 @@ impl Case {
                 "a case this low has no room for the boards and their connectors",
             ));
         }
-        let board = |side: f64, size: [f64; 2], thickness: f64, off: f64, finger: [f64; 2]| {
+        let board = |side: f64, size: [f64; 2], thickness: f64, off: f64| {
             let x_case = side * w / 2.0;
             let x_wall = x_case - side * off;
-            let finger = finger.map(|from_wall| x_wall - side * from_wall);
             Board {
                 x_case,
                 x_wall,
@@ -577,12 +576,11 @@ impl Case {
                 y_end: size[1] + 2.0 * c,
                 z_under: FLOOR + standoff,
                 z_top: FLOOR + standoff + thickness,
-                finger: [finger[0].min(finger[1]), finger[0].max(finger[1])],
                 catches: off > 0.0,
             }
         };
-        let esp = board(-1.0, ESP, p.esp_thickness, 0.0, ESP_FINGER);
-        let dac = board(1.0, DAC, p.dac_thickness, jack, DAC_FINGER);
+        let esp = board(-1.0, ESP, p.esp_thickness, 0.0);
+        let dac = board(1.0, DAC, p.dac_thickness, jack);
         let z_top = z_rim + LID_T;
         let mut case = Self {
             p: p.clone(),
@@ -641,11 +639,11 @@ impl Case {
     }
 
     /// The center of the S/PDIF jack, along the case. It is in the middle of
-    /// the room between the ESP32's finger and the RCA wall, which leaves
+    /// the room between the ESP32's clips and the RCA wall, which leaves
     /// room for the lid's lip to go round the corner behind it.
     fn spdif_y(&self) -> f64 {
-        let finger_end = self.esp.y_end - self.p.board_clear - FINGER_ON + FINGER[1];
-        let nearest = finger_end + WORK + self.wide / 2.0;
+        let clips_end = self.esp.y_end - self.p.board_clear + BEHIND;
+        let nearest = clips_end + WORK + self.wide / 2.0;
         let furthest = self.l - self.wide / 2.0 - NUT_SIDE;
         (nearest + furthest) / 2.0
     }
@@ -851,6 +849,31 @@ impl Drawing<'_> {
             .collect()
     }
 
+    /// The two clips behind a board's far end.
+    fn clips(&self, board: &Board) -> Result<Vec<Solid>, Failed> {
+        let face = board.y_end;
+        // The crush ribs push the board against the USB wall, so all of the
+        // pocket's spare length is between the board and its clips.
+        let tip = face - 2.0 * self.of.p.board_clear - NUB;
+        let (z0, z) = (FLOOR - PAST, board.z_top + HOLD_GAP);
+        let top = z + NUB_FACE + NUB_LEAD;
+        let side = Profile::polygon(&[
+            dvec2(face, z0),
+            dvec2(face + CLIP_T, z0),
+            dvec2(face + CLIP_T, top),
+            dvec2(face + CLIP_T / 2.0, top),
+            dvec2(tip, z + NUB_FACE),
+            dvec2(tip, z),
+            dvec2(face, z),
+        ]);
+        let lo = board.x_wall.min(board.x_mid);
+        let hi = board.x_wall.max(board.x_mid);
+        [lo + CLIP_FROM_SIDE, hi - CLIP_FROM_SIDE - CLIP_W]
+            .into_iter()
+            .map(|x| self.draw.extrude(&side.clone().on(along(x)), CLIP_W))
+            .collect()
+    }
+
     /// The hole in the USB wall that the USB receptacle sits in.
     fn usb_opening(&self) -> Result<Solid, Failed> {
         let shell = DVec2::from(USB_SHELL) + DVec2::splat(2.0 * USB_CLEAR);
@@ -895,6 +918,7 @@ impl Drawing<'_> {
         for board in [&of.esp, &of.dac] {
             body.extend(self.cradle(board)?);
             body.extend(self.catches(board)?);
+            body.extend(self.clips(board)?);
         }
         cuts.push(self.notch()?);
         for x in of.rca_xs() {
@@ -985,19 +1009,6 @@ impl Drawing<'_> {
                     &[(low, 0.05), (low + RIB_LEAD, proud), (high, proud)],
                 )?);
             }
-        }
-        // The fingers, their ends' edges leaning in as the lip's do.
-        for board in [&of.esp, &of.dac] {
-            let [x0, x1] = board.finger;
-            let y0 = board.y_end - of.p.board_clear - FINGER_ON;
-            let plan = rrect(
-                dvec2((x0 + x1) / 2.0, y0 + FINGER[1] / 2.0),
-                dvec2(x1 - x0, FINGER[1]),
-                FINGER_R,
-            );
-            let z = board.z_top - FINGER_PRESS + LIP_LEAN;
-            parts.push(self.draw.up(&plan, z, of.z_rim + PAST - z)?);
-            parts.push(self.draw.taper(&plan.on(level(z)), -LIP_LEAN, 45.0)?);
         }
         let lid = self.draw.fuse(&parts)?;
         match self.name()? {
@@ -1100,7 +1111,7 @@ impl Drawing<'_> {
                     dvec3(usb, -USB_OVERHANG, 0.0),
                     dvec3(usb + USB_SHELL[0], 6.0, usb_top),
                 )?,
-                "ESP32-S3-Zero",
+                "ESP32-S3 SuperMini",
                 "boards",
                 "seagreen",
             ),
@@ -1145,7 +1156,7 @@ impl Project for SendspinAudio {
     }
 
     fn description(&self) -> &'static str {
-        "A snap-together case for an ESP32-S3-Zero, a PCM5102A DAC and three RCA jacks"
+        "A snap-together case for an ESP32-S3 SuperMini, a PCM5102A DAC and three RCA jacks"
     }
 
     fn design(&self, params: &Params, _printer: &Printer) -> Result<Design, Invalid> {
@@ -1181,7 +1192,7 @@ impl Project for SendspinAudio {
                     tuning: Vec::new(),
                     skip_audit: vec![
                         Skip::new(
-                            "The ledges, fences, ribs and catches that hold the boards are inside \
+                            "The ledges, fences, ribs, catches and clips that hold the boards are inside \
                              the case, and a chamfer would take away what little of a board they \
                              hold",
                             move |found, _| {
@@ -1288,7 +1299,7 @@ mod tests {
         // The S/PDIF jack stops short of the right jack.
         let tip = -case.w / 2.0 + case.p.rca_depth;
         assert!(tip < case.rca_xs()[0] - case.p.rca_hole / 2.0);
-        // The S/PDIF jack's washer is behind the ESP32's finger.
+        // The S/PDIF jack's washer is behind the ESP32's clips.
         assert!(case.spdif_y() - case.wide / 2.0 > case.esp.y_end + 2.0);
         // The boards' pockets don't reach each other's fences.
         assert!(case.esp.x_mid + FENCE_T < case.dac.x_mid - FENCE_T);

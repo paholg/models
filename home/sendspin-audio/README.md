@@ -6,7 +6,7 @@ to change the name on the lid.
 
 ## Parts
 
-* Waveshare ESP32-S3-Zero
+* ESP32-S3 SuperMini
 * PCM5102A DAC board, 17 x 32.3 mm
 * 3 panel-mount RCA jacks with a 7.7 mm thread
 * 390 ohm resistor
@@ -29,8 +29,9 @@ front one already joined.
    has a shoulder, face the shoulder away from the wall or leave the washer
    off.
 2. Press in the ESP32, USB end first, and the DAC, wired end first under the
-   two catches.
-3. Snap the lid on, keeping the wires clear of the two fingers under it.
+   two catches. Push the other end of each board down until its two clips
+   snap over it. To take a board out, bend its clips back.
+3. Snap the lid on.
 
 To open the case, pry the lid up at the notch in the USB end.
 
