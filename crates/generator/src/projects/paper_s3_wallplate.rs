@@ -24,8 +24,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::{
-    Design, Draw, Edge, Failed, Invalid, Object, OrcaSettings, Piece, Placement, Plane, Printer,
-    Profile, Project, Solid, View,
+    Design, Draw, Edge, Failed, Invalid, Kind, Object, OrcaSettings, Piece, Placement, Plane,
+    Printer, Profile, Project, Skip, Solid, View,
 };
 
 // Wall devices
@@ -115,12 +115,16 @@ const BTN_Y: f64 = DEV_TOP - BTN_FROM_TOP;
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Params {
-    /// USB port x from the outlet's center. The frame moves to match.
+    /// USB port x from the outlet's center. The frame moves to match. The
+    /// default is for the Legrand outlet mounted with its ground holes up,
+    /// which keeps the frame symmetric about the PaperS3. The sign flips when
+    /// the outlet is mounted with its ground holes down.
     pub usb_offset: f64,
     /// Gangs, left to right: P = PaperS3 (first or last), R = rocker, T =
     /// toggle, B = blank.
     pub gangs: String,
-    /// Height of the outlet's face above the wall.
+    /// Height of the outlet's face above the wall, measured from the back of
+    /// the outlet's metal ears to the front of its raised USB panel.
     pub outlet_face_z: f64,
     /// Beside the PaperS3, in its channel.
     pub clear_side: f64,
@@ -135,9 +139,9 @@ pub struct Params {
 impl Default for Params {
     fn default() -> Self {
         Self {
-            usb_offset: 0.0,
+            usb_offset: 7.4,
             gangs: "PR".into(),
-            outlet_face_z: 5.0,
+            outlet_face_z: 9.9,
             clear_side: 0.2,
             clear_end: 0.2,
             clear_depth: 0.3,
@@ -263,6 +267,63 @@ impl Plate {
     /// From about the PaperS3 to where the frame is on the plate.
     fn on_frame(&self) -> Placement {
         Placement::moved(dvec3(self.frame_cx, -self.frame_cy(), 0.0))
+    }
+
+    /// Half the width of the cap's lip, which fits between the frame's lips.
+    fn cap_lip_x(&self) -> f64 {
+        self.lip_x - self.p.cap_clear
+    }
+
+    /// The height of the underside of the cap's lip.
+    fn z_lip(&self) -> f64 {
+        self.z_dev_front + self.p.cap_clear
+    }
+
+    /// The edges the plate leaves sharp on purpose.
+    fn plate_skips(&self) -> Vec<Skip> {
+        let [x0, x1] = self.frame_x.map(|x| x + self.frame_cx);
+        let z_chan = self.z_chan;
+        let seam_y = DEV_BOT + self.p.cap_clear - self.frame_cy();
+        vec![
+            Skip::on_bottom("The rims of the openings and screw holes lie against the wall"),
+            Skip::new(
+                "The PaperS3 and the cap cover the frame's insides, and the shelf's rim meets \
+                 the cap",
+                move |found, _| {
+                    found.kind == Kind::Sharp
+                        && (x0..=x1).contains(&found.at.x)
+                        && found.high < z_chan + 1e-3
+                },
+            ),
+            Skip::new(
+                "The ends of the frame's side walls and lips meet the cap square, to close the \
+                 seam",
+                move |found, _| found.kind == Kind::Sharp && (found.at.y - seam_y).abs() < 1e-3,
+            ),
+        ]
+    }
+
+    /// The edges the cap leaves sharp on purpose.
+    fn cap_skips(&self) -> Vec<Skip> {
+        let z_lip = self.z_lip();
+        let seam_y = DEV_BOT - self.frame_cy();
+        let (cx, lip_x) = (self.frame_cx, self.cap_lip_x());
+        vec![
+            Skip::new(
+                "The cap's back, the screws' seats and the lip's underside are hidden once the \
+                 cap is on",
+                move |found, _| found.kind == Kind::Sharp && found.high < z_lip + 1e-3,
+            ),
+            Skip::new(
+                "The cap's top edge and the ends of its lip meet the frame square, to close the \
+                 seam",
+                move |found, _| {
+                    let lip_end = ((found.at.x - cx).abs() - lip_x).abs() < 1e-3;
+                    found.kind == Kind::Sharp
+                        && ((found.at.y - seam_y).abs() < 1e-3 || (lip_end && found.at.y > seam_y))
+                },
+            ),
+        ]
     }
 
     /// What to say of the plate: its size, and whether the frame covers the
@@ -478,18 +539,24 @@ impl Drawing<'_> {
     /// `z_back`.
     fn cap(&self) -> Result<Solid, Failed> {
         let of = self.of;
-        let cx = of.lip_x - of.p.cap_clear;
+        let cx = of.cap_lip_x();
         // A lip over the bottom bezel, between the frame's.
         let lip = self.block(
             [-cx, cx],
             [DEV_BOT - 1.0, DEV_BOT + LIP_OVERLAP],
-            [of.z_dev_front + of.p.cap_clear, of.z_top],
+            [of.z_lip(), of.z_top],
         )?;
+        // The lip's front edge gets the same chamfer as the frame's window,
+        // which the lip closes at the bottom.
+        let lip = lip.chamfer(SMALL_CHAMFER, |edge| {
+            level(edge, of.z_top) && edge.middle.y > DEV_BOT + LIP_OVERLAP - 1e-6
+        })?;
         let mut holes = Vec::new();
         for side in [-1.0, 1.0] {
             let at = dvec2(side * CAP_SCREW_X, CAP_CY);
             holes.push(self.rod(at, M3_CLEAR_D, of.z_back - 1.0, of.z_top - of.z_back + 2.0)?);
-            holes.push(self.rod(at, M3_HEAD_D, of.z_top - M3_HEAD_H, M3_HEAD_H + 1.0)?);
+            let head = Profile::circle(at, M3_HEAD_D / 2.0);
+            holes.push(self.opening(&head, of.z_top - M3_HEAD_H, of.z_top)?);
         }
         self.frame_body()?
             .common(&self.cap_zone(0.0)?)?
@@ -567,7 +634,12 @@ impl Drawing<'_> {
     }
 }
 
-fn object(name: &str, description: String, draw: Box<crate::DrawFn>) -> Object {
+fn object(
+    name: &str,
+    description: String,
+    skip_audit: Vec<Skip>,
+    draw: Box<crate::DrawFn>,
+) -> Object {
     Object {
         name: name.into(),
         description,
@@ -575,7 +647,7 @@ fn object(name: &str, description: String, draw: Box<crate::DrawFn>) -> Object {
         count: 1,
         settings: OrcaSettings::default(),
         tuning: Vec::new(),
-        skip_audit: Vec::new(),
+        skip_audit,
     }
 }
 
@@ -602,6 +674,7 @@ impl Project for PaperS3Wallplate {
                 object(
                     "plate",
                     said,
+                    plate.plate_skips(),
                     Box::new(move |draw| {
                         let solid = Drawing { of: &plate, draw }.plate()?;
                         Ok(vec![Piece::builder().solid(solid).name("plate").build()])
@@ -611,6 +684,7 @@ impl Project for PaperS3Wallplate {
                 object(
                     "cap",
                     "Goes on under the PaperS3, held by two M3 screws".into(),
+                    cap.cap_skips(),
                     Box::new(move |draw| {
                         let face_down = Placement::moved(cap.z_top * DVec3::Z)
                             * Placement::turned(DVec3::X, 180.0);
@@ -668,7 +742,7 @@ mod tests {
         let covered = design(json!({"gangs": "RP"})).unwrap();
         let said = &covered.objects[0].description;
         assert!(
-            said.contains("115.90 x 139.5 mm") && said.ends_with("opening by 31.06 mm"),
+            said.contains("115.90 x 139.5 mm") && said.ends_with("opening by 23.66 mm"),
             "{said}"
         );
     }
