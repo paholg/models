@@ -1,7 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 500" width="680" height="1000" role="img" aria-label="Top view of the two boards and three RCA jacks, with one colored line for each wire: five from the ESP32 to the DAC, four from the DAC to the left and right jacks, one from the ESP32 through a 390 ohm resistor to the S/PDIF jack, and a ground wire from the right jack's tab to the S/PDIF jack's tab.">
   <!-- The wiring of the Sendspin audio player, seen from above as the
-       boards lie in the case. README.md shows this file, and lists the
-       same wires in a table. The colors are literal, and the background
+       boards lie in the case. README.md shows this file. The colors are literal, and the background
        is solid, so that the picture reads the same on a light page and a
        dark one. -->
   <style>
