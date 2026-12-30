@@ -137,3 +137,10 @@ sense to someone who reads only that file:
   project's name.`
 * `/// The gap between the tray wall and the tube, in mm. It is tight because
   the tube must not rattle.`
+
+## Reporting
+
+When a task is done, report only the headlines: what was made, whether it
+passes, and anything that must be checked or decided before printing. Keep
+the report to a few lines. Leave the design's details in the code and the
+README, and give them only when asked.
