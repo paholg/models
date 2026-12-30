@@ -471,7 +471,7 @@ impl Case {
         let jack = DAC_JACK_SIDE + DAC_JACK_ROOM;
         let boards = ESP[0] + DAC[0] + 4.0 * c + 2.0 * FENCE_T + 0.5 + jack;
         // The S/PDIF jack reaches in from the side wall, and must stop
-        // short of the left jack, which reaches in from the RCA wall.
+        // short of the right jack, which reaches in from the RCA wall.
         let jacks = p.rca_depth + NUT_SIDE + p.rca_hole / 2.0 + p.rca_pitch + wide / 2.0 + NUT_SIDE;
         let w = boards.max(p.rca_pitch + wide + 2.0 * NUT_SIDE).max(jacks);
         // Behind each board is its finger. The left and right jacks are
@@ -567,11 +567,11 @@ impl Case {
         ))
     }
 
-    /// The centers of the left and right RCA jacks, across the case. They
-    /// are as far from the S/PDIF jack's side as they can be.
+    /// The centers of the right and left RCA jacks, in that order, across the
+    /// case. They are as far from the S/PDIF jack's side as they can be.
     fn rca_xs(&self) -> [f64; 2] {
-        let right = self.w / 2.0 - self.wide / 2.0 - NUT_SIDE;
-        [right - self.p.rca_pitch, right]
+        let left = self.w / 2.0 - self.wide / 2.0 - NUT_SIDE;
+        [left - self.p.rca_pitch, left]
     }
 
     /// The center of the S/PDIF jack, along the case. It is as near the
@@ -979,7 +979,9 @@ impl Drawing<'_> {
                 "purple",
             ),
         ];
-        let jacks = [("left", "white"), ("right", "red")];
+        // Left and right are as seen by someone who faces the back of the
+        // case, so the left jack is the one behind the DAC, on the +x side.
+        let jacks = [("right", "red"), ("left", "white")];
         for (x, (name, color)) in of.rca_xs().into_iter().zip(jacks) {
             let jack = self.rca(across, dvec2(x, of.rca_z), of.l, 1.0)?;
             pieces.push(piece(jack, name, "jacks", color));
@@ -1131,7 +1133,7 @@ mod tests {
         let case = Case::new(&Params::default()).unwrap();
         assert!((case.w - 47.35).abs() < 1e-9, "{}", case.w);
         assert!((case.l - 52.6).abs() < 1e-9, "{}", case.l);
-        // The S/PDIF jack stops short of the left jack.
+        // The S/PDIF jack stops short of the right jack.
         let tip = -case.w / 2.0 + case.p.rca_depth;
         assert!(tip < case.rca_xs()[0] - case.p.rca_hole / 2.0);
         // The S/PDIF jack's washer is behind the ESP32's finger, and the
