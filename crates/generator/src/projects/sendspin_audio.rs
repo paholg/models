@@ -27,7 +27,8 @@
 //! lets a blade under the lid to pry it off again.
 //!
 //! The name is inlaid in the lid's top and in the base's underside, flush,
-//! in a second color.
+//! in a second color. So is a label on the side wall, for the LED that shows
+//! whether the player's output is S/PDIF.
 //!
 //! x runs across the case, along the wall with the left and right jacks,
 //! which is called the RCA wall here. The ESP32 and the S/PDIF jack are on
@@ -36,7 +37,7 @@
 //! table. The base prints as it stands and the lid prints top down, so the
 //! name is in the first layers of both.
 
-use std::rc::Rc;
+use std::{f64::consts::SQRT_2, rc::Rc};
 
 use glam::{DVec2, DVec3, dvec2, dvec3};
 use schemars::JsonSchema;
@@ -107,6 +108,18 @@ const USB_ABOVE_BOARD: f64 = 1.6;
 const USB_SHELL: [f64; 2] = [8.94, 3.21];
 /// Room around that shell in the wall.
 const USB_CLEAR: f64 = 0.35;
+/// The holes that show the ESP32's two LEDs, which are on the board's top, one
+/// on each side of the USB receptacle and 3.9 mm behind the board's end: across
+/// and high.
+const LED_HOLE: [f64; 2] = [1.5, 2.5];
+/// From the middle of the USB receptacle to the middle of each of those holes.
+/// The LEDs are 5.9 mm from it, but the holes are further out, to leave enough
+/// wall between them and the USB opening to print well.
+const LED_HOLE_ASIDE: f64 = 6.5;
+/// The bottom of those holes above the top of the ESP32's board. The holes
+/// reach well above the LEDs, because the LEDs shine upward and the board's
+/// buttons stand between them and the wall.
+const LED_HOLE_UP: f64 = 0.3;
 
 /// How far the boards' undersides are above the floor, where the case is
 /// tall enough. The wires are soldered to the boards' tops, so the boards
@@ -147,6 +160,28 @@ const RIB_W: f64 = 0.5;
 const RIB_LEAD: f64 = 0.5;
 /// How far a crush rib is from the corner of the pocket.
 const RIB_FROM_CORNER: f64 = 2.0;
+
+/// The label for the ESP32's user LED. That LED's hole is the one at the case's
+/// corner, and the label is round that corner, on the side wall. The firmware
+/// lights the LED when the player's output is S/PDIF, and turns it off when the
+/// output is analog.
+const LED_LABEL: &str = "S/PDIF";
+/// The height of the label's capitals. Smaller letters would have strokes too
+/// thin for a 0.4 mm nozzle.
+const LED_LABEL_H: f64 = 3.0;
+/// How deep the label is inlaid in the wall. It is two lines of a 0.4 mm
+/// nozzle, and leaves two more of the wall behind it.
+const LED_LABEL_D: f64 = 0.8;
+/// From the end of the label to where the case's corner starts to curve.
+const LED_LABEL_FROM_CORNER: f64 = 1.6;
+/// The gap between the label and the arrow that goes from it round the corner
+/// to the LED's hole.
+const LED_ARROW_GAP: f64 = 0.7;
+/// The height of the arrow's shaft, and the length and height of its head.
+const LED_ARROW: [f64; 3] = [0.8, 1.4, 2.4];
+/// Where the arrow's tip is on the curve of the corner, in degrees round from
+/// the side wall. The curve ends at 90, right beside the chamfer of the hole.
+const LED_ARROW_TIP: f64 = 81.0;
 
 // The posts and catches that hold the boards down
 
@@ -388,6 +423,17 @@ fn along(x: f64) -> Plane {
     Plane {
         origin: x * DVec3::X,
         x: DVec3::Y,
+        y: DVec3::Z,
+    }
+}
+
+/// The plane along the case at `x`, as seen from outside the wall that the
+/// ESP32 is beside. A profile's x on it runs toward the USB wall, against the
+/// case's y, and its y is the case's z. It is extruded out of the case.
+fn beside(x: f64) -> Plane {
+    Plane {
+        origin: x * DVec3::X,
+        x: -DVec3::Y,
         y: DVec3::Z,
     }
 }
@@ -647,6 +693,25 @@ impl Case {
             esp,
             dac,
         })
+    }
+
+    /// The height of the middle of the holes for the ESP32's LEDs.
+    fn led_z(&self) -> f64 {
+        self.esp.z_top + LED_HOLE_UP + LED_HOLE[1] / 2.0
+    }
+
+    /// The label for the ESP32's user LED, on the plane that `beside` makes. It
+    /// is level with that LED's hole, and it ends near the case's corner.
+    fn led_label(&self) -> Result<Profile, Failed> {
+        let em = LED_LABEL_H / CAP_SHARE;
+        let label = text_on_line(LED_LABEL, em, FONT, FontStyle::Bold).map_err(|why| Failed {
+            doing: "label",
+            why,
+        })?;
+        let [lo, hi] = label.bounds();
+        let corner = CORNER_R - WALL;
+        let end = dvec2(-corner - LED_LABEL_FROM_CORNER, self.led_z());
+        Ok(label.moved(end - dvec2(hi.x, (lo.y + hi.y) / 2.0)))
     }
 
     /// The outside of the case, seen from above: its middle and its size.
@@ -950,6 +1015,63 @@ impl Drawing<'_> {
         self.through(&hole, across, -WALL, 0.0, true)
     }
 
+    /// The holes in the USB wall that show the ESP32's LEDs.
+    fn led_holes(&self) -> Result<Vec<Solid>, Failed> {
+        let size = DVec2::from(LED_HOLE);
+        [-1.0, 1.0]
+            .into_iter()
+            .map(|side| {
+                let at = dvec2(self.of.usb().x + side * LED_HOLE_ASIDE, self.of.led_z());
+                let hole = rrect(at, size, size.x / 2.0 - 0.1);
+                self.through(&hole, across, -WALL, 0.0, true)
+            })
+            .collect()
+    }
+
+    /// The label for the ESP32's user LED, inlaid in the side wall. It stands
+    /// `proud` of the wall's outside: 0 for the inlay, and more for the tool
+    /// that cuts its place.
+    fn led_label(&self, proud: f64) -> Result<Solid, Failed> {
+        let bottom = beside(LED_LABEL_D - WALL - self.of.w / 2.0);
+        let label = self.of.led_label()?;
+        self.draw.extrude(&label.on(bottom), LED_LABEL_D + proud)
+    }
+
+    /// The arrow from the label to the LED's hole, inlaid in the case's corner
+    /// as deep as the label is. `proud` is as for the label.
+    fn led_arrow(&self, proud: f64) -> Result<Solid, Failed> {
+        let of = self.of;
+        let z = of.led_z();
+        let (middle, size) = of.outline();
+        // A band along the outside of the walls, which the arrow is cut from,
+        // so that it follows the curve of the corner.
+        let ring = |out: f64| rrect(middle, size + DVec2::splat(2.0 * out), CORNER_R + out);
+        let band = ring(proud).difference(&ring(-LED_LABEL_D))?;
+        let [shaft, head, tall] = LED_ARROW;
+        let band = self.draw.up(&band, z - tall, 2.0 * tall)?;
+        // The arrow as seen from straight outside the corner. Its x is from the
+        // middle of the corner's curve toward the USB wall.
+        let plane = Plane {
+            origin: (middle - size / 2.0 + CORNER_R).extend(z),
+            x: dvec3(1.0, -1.0, 0.0).normalize(),
+            y: DVec3::Z,
+        };
+        let from = -(CORNER_R + LED_LABEL_FROM_CORNER - LED_ARROW_GAP) / SQRT_2;
+        let tip = CORNER_R * (LED_ARROW_TIP - 45.0).to_radians().sin();
+        let neck = tip - head;
+        let arrow = Profile::polygon(&[
+            dvec2(from, -shaft / 2.0),
+            dvec2(neck, -shaft / 2.0),
+            dvec2(neck, -tall / 2.0),
+            dvec2(tip, 0.0),
+            dvec2(neck, tall / 2.0),
+            dvec2(neck, shaft / 2.0),
+            dvec2(from, shaft / 2.0),
+        ]);
+        let arrow = self.draw.extrude(&arrow.on(plane), 2.0 * CORNER_R)?;
+        band.common(&arrow)
+    }
+
     /// The notch in the top of the USB wall. Its floor slopes up into the
     /// wall, to lead a blade under the lid.
     fn notch(&self) -> Result<Solid, Failed> {
@@ -989,6 +1111,9 @@ impl Drawing<'_> {
             body.extend(self.cradle(board)?);
             body.extend(self.catches(board)?);
         }
+        cuts.extend(self.led_holes()?);
+        cuts.push(self.led_label(PAST)?);
+        cuts.push(self.led_arrow(PAST)?);
         cuts.push(self.notch()?);
         for x in of.rca_xs() {
             let hole = Profile::circle(dvec2(x, of.rca_z), of.p.rca_hole / 2.0);
@@ -1360,8 +1485,8 @@ impl Project for SendspinAudio {
             bases.push(Object {
                 name: name.clone(),
                 description: format!(
-                    "The tray the boards lie in, with the USB opening and the RCA jacks' \
-                         holes, and {named}. With its lid, the case is {said}"
+                    "The tray the boards lie in, with the USB opening, a hole for each of \
+                         the ESP32's LEDs, the RCA jacks' holes, and {named}. With its lid, the case is {said}"
                 ),
                 draw: Box::new(move |draw| {
                     let drawing = Drawing { of: &base, draw };
@@ -1371,6 +1496,19 @@ impl Project for SendspinAudio {
                             .name("base")
                             .parent("base")
                             .color(&color)
+                            .build(),
+                        Piece::builder()
+                            .solid(drawing.led_label(0.0)?)
+                            .name("S/PDIF label")
+                            .parent("base")
+                            .color(&name_color)
+                            .several(true)
+                            .build(),
+                        Piece::builder()
+                            .solid(drawing.led_arrow(0.0)?)
+                            .name("S/PDIF arrow")
+                            .parent("base")
+                            .color(&name_color)
                             .build(),
                     ];
                     if let Some(set) = &set {
