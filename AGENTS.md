@@ -8,14 +8,15 @@ with brepkit and sliced in OrcaSlicer.
   printer: callers pass it a `Kernel` and a `Printer`. The goal is for it to
   run in a browser eventually.
   * `src/projects/`: one project per print. Each project is registered in
-    `PROJECTS` in `lib.rs`.
+    `PROJECTS` in `lib.rs`, and in `crates/catalog`.
   * `src/designs/`: designs shared between projects.
 * `crates/kernel-brepkit`: implements `Kernel` with brepkit. It is the only
   AGPL dependency.
 * `crates/cli`: the `models` command line. The `Printer` is defined here.
-* `crates/web` and `web/`: a page that draws, shows, compares and exports the
-  projects in a browser, as wasm. It is a proof of concept: see
-  `web/README.md`. `crates/serve` is its local server.
+* `crates/page`, `viewer`, `web` and `wire`, and `web/`: a page that draws,
+  shows, compares and exports the projects in a browser, as wasm. It is a
+  proof of concept: see `web/README.md`. `crates/serve` is its local server.
+* `crates/catalog`: the categories and names that the page lists projects by.
 * `<scope>/<thing>/`: the files a project includes (SVGs, JSON), and its
   README.
 * `python/`: `slice.py`, `spools.py`, and the library the G-code scripts use.
@@ -82,7 +83,7 @@ object uses through the `Draw` that its closure receives.
   (what touches the bed, and what overhangs).
 * `just view PROJECT OBJECT` opens an object or view in FreeCAD, with its
   pieces named, colored and grouped.
-* `just web` serves the page in `web/`, and rebuilds it as the sources change.
+* `just web` serves the models' page, and rebuilds it as the sources change.
 * `just diff [COMMIT] [PROJECT...]` opens FreeCAD on what the changes since
   a commit (HEAD by default) do to each piece. It builds the command line at
   that commit to draw the old version, so the commit must already have the

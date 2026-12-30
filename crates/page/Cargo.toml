@@ -1,0 +1,56 @@
+[package]
+name = "page"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck = "1.25"
+catalog.workspace = true
+dioxus = { version = "0.7.10", default-features = false, features = ["launch", "lib", "router", "web"] }
+futures = "0.3"
+glam = "0.34.3"
+glow = "0.18.0"
+js-sys = "0.3.107"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+viewer.workspace = true
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4.80"
+wire.workspace = true
+
+[dependencies.web-sys]
+version = "0.3.107"
+features = [
+  "Blob",
+  "BlobPropertyBag",
+  "CanvasRenderingContext2d",
+  "Document",
+  "Element",
+  "ErrorEvent",
+  "Event",
+  "EventTarget",
+  "HtmlAnchorElement",
+  "HtmlCanvasElement",
+  "HtmlElement",
+  "KeyboardEvent",
+  "Location",
+  "MessageEvent",
+  "Navigator",
+  "Performance",
+  "PointerEvent",
+  "RequestInit",
+  "Response",
+  "Storage",
+  "Url",
+  "WebGl2RenderingContext",
+  "WebGlContextAttributes",
+  "WebglLoseContext",
+  "Window",
+  "Worker",
+  "WorkerOptions",
+  "WorkerType",
+  "console",
+]

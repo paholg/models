@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Building… · Models</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module">
+      const said = document.querySelector('pre');
+      for (let since = 0; ; ) {
+        try {
+          const news = await (await fetch(`api/news?since=${since}`)).json();
+          if (news.page) break;
+          said.textContent = news.error ?? 'Building the page. The first build takes a few minutes.';
+          since = news.version;
+        } catch {
+          said.textContent = 'The server is gone. This goes on when it is back.';
+          await new Promise((done) => setTimeout(done, 1000));
+        }
+      }
+      location.reload();
+    </script>
+  </head>
+  <body>
+    <pre id="waiting" role="status">Building the page…</pre>
+  </body>
+</html>

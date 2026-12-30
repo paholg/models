@@ -6,102 +6,15 @@
     <title>Models</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="style.css" />
-    <script type="importmap">
-      {
-        "imports": {
-          "three": "./three/three.module.js",
-          "three/": "./three/"
-        }
-      }
+    <script type="module">
+      import start from './page/page.js';
+      start().catch((error) => {
+        document.querySelector('#main').textContent = `The page can’t start: ${error.message}`;
+      });
     </script>
-    <script type="module" src="app.js"></script>
   </head>
   <body>
-    <aside id="left">
-      <header>
-        <select id="project" aria-label="Project"></select>
-        <p id="about" class="quiet"></p>
-      </header>
-      <section id="tuning" hidden></section>
-      <section>
-        <h2>Show</h2>
-        <select id="show" aria-label="What to show"></select>
-        <p id="show-about" class="quiet"></p>
-        <label class="check"><input type="checkbox" id="printed" /> as it's printed</label>
-      </section>
-      <section>
-        <details>
-          <summary>Printer</summary>
-          <div id="printer"></div>
-        </details>
-      </section>
-      <section>
-        <h2>Parameters <button id="defaults" class="small" hidden>Reset all</button></h2>
-        <p id="refused" class="problem"></p>
-        <form id="params" autocomplete="off"></form>
-      </section>
-      <footer class="quiet">
-        <a href="https://github.com/paholg/models">Source and licenses</a>
-      </footer>
-    </aside>
-    <main>
-      <nav id="tools">
-        <span role="group" aria-label="Tool">
-          <button data-tool="select" title="Pick pieces (S)">Select</button>
-          <button data-tool="move" title="Move the picked pieces (G)">Move</button>
-          <button data-tool="turn" title="Turn the picked pieces (R)">Turn</button>
-          <button data-tool="measure" title="Measure corners, edges and faces (M)">Measure</button>
-        </span>
-        <span role="group" aria-label="View from">
-          <button data-from="fit" title="Fit in view (F)">Fit</button>
-          <button data-from="-1,-1.4,1.1">Iso</button>
-          <button data-from="0,-0.0001,1">Top</button>
-          <button data-from="0,-1,0">Front</button>
-          <button data-from="1,0,0">Right</button>
-          <button data-from="0,0.0001,-1">Bottom</button>
-        </span>
-        <label>Explode <input type="range" id="explode" min="0" max="1.5" step="0.01" value="0" /></label>
-      </nav>
-      <div id="view">
-        <div id="status" role="status"></div>
-      </div>
-    </main>
-    <aside id="right">
-      <section>
-        <h2>Export</h2>
-        <div id="exports"></div>
-        <p id="exported" class="quiet" role="status"></p>
-      </section>
-      <section>
-        <h2><label class="check"><input type="checkbox" id="section" /> Section</label></h2>
-        <div id="section-tools" hidden>
-          <span role="group" aria-label="Section's axis">
-            <button data-axis="x">X</button><button data-axis="y">Y</button><button data-axis="z">Z</button>
-            <button id="flip">Flip</button>
-          </span>
-          <input type="range" id="section-at" min="0" max="1" step="0.001" value="0.5" aria-label="Section's place" />
-          <label>At <input type="number" id="section-mm" step="0.1" /> mm</label>
-        </div>
-      </section>
-      <section id="measured" hidden>
-        <h2>Measured</h2>
-        <p id="measure-hint" class="quiet">Click a corner, an edge or a face, and then another.</p>
-        <dl id="measure-rows"></dl>
-      </section>
-      <section>
-        <h2>Changes</h2>
-        <div id="compare"></div>
-        <ul id="changes"></ul>
-      </section>
-      <section>
-        <h2>Checks <button id="check" class="small">Run</button></h2>
-        <ul id="checks"></ul>
-      </section>
-      <section>
-        <h2>Pieces <button id="all" class="small">Show all</button> <button id="home" class="small" hidden>Put back</button></h2>
-        <p id="moved" class="quiet"></p>
-        <div id="pieces"></div>
-      </section>
-    </aside>
+    <div id="main"></div>
+    <noscript>This page draws 3D models as you ask for them, which it needs JavaScript for.</noscript>
   </body>
 </html>

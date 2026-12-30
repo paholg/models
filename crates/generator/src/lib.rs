@@ -74,3 +74,20 @@ pub static PROJECTS: &[&dyn DynProject] = &[
     &projects::the_crew::DeepSea,
     &projects::the_crew::Journey,
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A project that isn't in the catalog has no link to it on the page.
+    #[test]
+    fn the_catalog_has_each_project_once() {
+        let mut known: Vec<&str> = PROJECTS.iter().map(|project| project.name()).collect();
+        let projects = catalog::CATEGORIES.iter().flat_map(|c| c.projects);
+        let designs = projects.flat_map(|project| project.designs);
+        let mut listed: Vec<&str> = designs.map(|design| design.generator).collect();
+        known.sort_unstable();
+        listed.sort_unstable();
+        assert_eq!(listed, known);
+    }
+}

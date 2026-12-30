@@ -88,12 +88,6 @@
           pkgs.orbitron
         ];
 
-        # What the page in web/ draws with.
-        three-js = pkgs.fetchzip {
-          url = "https://registry.npmjs.org/three/-/three-0.188.0.tgz";
-          hash = "sha256-nmdQn2XXbx8PEFrIsIIivZrUuhRgfC/2mPSQTGRknPQ=";
-        };
-
         # The fonts the projects name, for the page to load: a browser gives
         # wasm none of its system's. Their licenses go with them.
         web-fonts = pkgs.runCommand "web-fonts" { } ''
@@ -195,8 +189,7 @@
           # from a URL that has since moved on.
           ORCA_APPIMAGE = orca-appimage;
 
-          # For the page in web/: crates/serve reads these.
-          THREE_JS = three-js;
+          # For the models' page: crates/serve reads this.
           WEB_FONTS = web-fonts;
 
           FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = fonts; };

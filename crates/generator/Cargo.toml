@@ -23,3 +23,6 @@ thiserror = "2.0.21"
 ttf-parser = "0.25.1"
 usvg = { version = "0.50.0", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+catalog.workspace = true

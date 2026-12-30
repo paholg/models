@@ -1,10 +1,12 @@
-//! The page in `web/`, served to this computer's browser while its sources
+//! The models' page, served to this computer's browser while its sources
 //! change: `just web`.
 //!
-//! The server builds `crates/web` to wasm, builds it again whenever a source
-//! changes, and tells the page, which loads the new module in place. It also
-//! does the few things a page can't: it writes files to `gen/`, opens them in
-//! OrcaSlicer, and builds the module as of another commit.
+//! The server builds two wasm modules, `crates/page` and the one it draws
+//! with, `crates/web`. It builds them again whenever a source changes, and
+//! tells the page, which loads a new `crates/web` in place, and itself again
+//! if it changed. The server also does the few things a page can't: it writes
+//! files to `gen/`, opens them in OrcaSlicer, and builds the module that draws
+//! as of another commit.
 //!
 //! It only listens on this computer. Another site open in the same browser
 //! could still send requests here, so each request has to name this server as
@@ -30,10 +32,6 @@ struct Args {
     #[arg(short, long, default_value_t = 8790)]
     port: u16,
 
-    /// The npm package of three.js, unpacked.
-    #[arg(long, env = "THREE_JS")]
-    three_js: PathBuf,
-
     /// The fonts that projects set text in.
     #[arg(long, env = "WEB_FONTS")]
     fonts: PathBuf,
@@ -49,6 +47,12 @@ type Reply = Response<Box<dyn Read + Send>>;
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 /// How long a page that waits for news is kept waiting.
 const NEWS_WITHIN: Duration = Duration::from_secs(25);
+/// The crates that the page is made of: the one that draws, and the page.
+const DRAWS: &str = "web";
+const PAGE: &str = "page";
+/// What a browser is shown until there is a page: it says how the first build
+/// is going.
+const WAITING: &str = include_str!("waiting.html");
 /// The largest file taken from the page.
 const LARGEST: u64 = 1 << 30;
 
@@ -57,9 +61,10 @@ const LARGEST: u64 = 1 << 30;
 struct News {
     /// Goes up with each change of any of this.
     version: u64,
-    /// Which build of the wasm module is the latest: none before the first.
+    /// Which build of the module that draws is the latest: none before the
+    /// first.
     build: u64,
-    /// Goes up when the page's own files change.
+    /// Goes up when the page or its files change: none before its first build.
     page: u64,
     building: bool,
     /// What cargo said, if the sources don't build.
@@ -75,6 +80,13 @@ struct State {
     orca: Mutex<Option<Child>>,
     /// Held while a commit is built, because builds share one directory.
     old: Mutex<()>,
+}
+
+/// The builds that are served, as each crate's wasm was when it was made.
+#[derive(Default)]
+struct Built {
+    draws: Option<SystemTime>,
+    page: Option<SystemTime>,
 }
 
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -94,55 +106,64 @@ impl State {
         self.root.join("tmp/web")
     }
 
-    /// Builds the wasm module, and the JavaScript that calls it.
-    fn build(&self) {
+    /// Builds the sources, and has the page load what came out different.
+    fn build(&self, built: &mut Built) {
         self.tell(|news| news.building = true);
-        let number = held(&self.news).build + 1;
-        let made = self.make(
-            &self.root,
-            &self.root.join("target"),
-            &self.builds().join(number.to_string()),
-        );
-        // A page may still be loading the last few builds, but no older one.
-        if let Some(stale) = number.checked_sub(4) {
-            let _ = fs::remove_dir_all(self.builds().join(stale.to_string()));
-        }
+        let made = self.make(built);
         if let Err(error) = &made {
             eprintln!("{error:#}");
         }
         self.tell(|news| {
             news.building = false;
-            match made {
-                Ok(()) => (news.build, news.error) = (number, None),
-                Err(error) => news.error = Some(format!("{error:#}")),
-            }
+            news.error = made.err().map(|error| format!("{error:#}"));
         });
     }
 
-    /// Builds the sources in one folder, by way of a target directory, to
-    /// another.
-    fn make(&self, sources: &Path, target: &Path, to: &Path) -> anyhow::Result<()> {
-        let mut cargo = Command::new("cargo");
-        cargo.args(["build", "--profile", "web", "--package", "web"]);
-        cargo.args(["--target", "wasm32-unknown-unknown", "--color", "never"]);
-        cargo.arg("--target-dir").arg(target);
-        run(cargo.current_dir(sources))?;
-        let mut bindgen = Command::new("wasm-bindgen");
-        bindgen.args(["--target", "web", "--no-typescript", "--out-dir"]);
-        bindgen.arg(to);
-        bindgen.arg(target.join("wasm32-unknown-unknown/web/web.wasm"));
-        run(&mut bindgen)
+    fn make(&self, built: &mut Built) -> anyhow::Result<()> {
+        let target = self.root.join("target");
+        compile(&self.root, &target, &[DRAWS, PAGE])?;
+        // Cargo leaves what doesn't change as it was.
+        let since = |name| fs::metadata(module(&target, name)).and_then(|m| m.modified());
+        let (draws, page) = (since(DRAWS)?, since(PAGE)?);
+        if built.draws != Some(draws) {
+            let number = held(&self.news).build + 1;
+            bind(&target, DRAWS, &self.builds().join(number.to_string()))?;
+            // A page may still be loading the last few builds, but no older
+            // one.
+            if let Some(stale) = number.checked_sub(4) {
+                let _ = fs::remove_dir_all(self.builds().join(stale.to_string()));
+            }
+            built.draws = Some(draws);
+            self.tell(|news| news.build = number);
+        }
+        if built.page != Some(page) {
+            bind(&target, PAGE, &self.builds().join(PAGE))?;
+            built.page = Some(page);
+            self.tell(|news| news.page += 1);
+        }
+        Ok(())
     }
 
-    /// The wasm module's sources as cargo lists them, the SVGs and such that
-    /// it includes too, and whether each is there and since when.
+    /// The modules' sources as cargo lists them, the SVGs and such that they
+    /// include too, and whether each is there and since when.
     fn sources(&self) -> BTreeMap<PathBuf, Option<SystemTime>> {
-        let list = self.root.join("target/wasm32-unknown-unknown/web/web.d");
-        let listed = fs::read_to_string(list).unwrap_or_default();
-        let mut all: Vec<PathBuf> = listed.split_whitespace().skip(1).map(Into::into).collect();
+        let mut all = Vec::new();
+        for name in [DRAWS, PAGE] {
+            let list = module(&self.root.join("target"), name).with_extension("d");
+            let listed = fs::read_to_string(list).unwrap_or_default();
+            all.extend(listed.split_whitespace().skip(1).map(PathBuf::from));
+        }
         // Before anything builds there is no list, and the first source may
         // be the one at fault.
-        let crates = ["generator", "kernel-brepkit", "web"];
+        let crates = [
+            "catalog",
+            "generator",
+            "kernel-brepkit",
+            "page",
+            "viewer",
+            "web",
+            "wire",
+        ];
         for name in crates {
             files(&self.root.join("crates").join(name), &mut all);
         }
@@ -159,21 +180,24 @@ impl State {
 
     /// Builds, and again whenever a source changes.
     fn watch(&self) {
+        let mut built = Built::default();
         let (mut sources, mut page) = (self.sources(), self.page());
-        self.build();
+        self.build(&mut built);
         loop {
             std::thread::sleep(LOOK_EVERY);
             let now = self.page();
             if now != page {
                 page = now;
-                self.tell(|news| news.page += 1);
+                if built.page.is_some() {
+                    self.tell(|news| news.page += 1);
+                }
             }
             let now = self.sources();
             if now != sources {
                 // The build may list other sources than the last did, so
                 // what counts as unchanged is what was there before it.
                 sources = now;
-                self.build();
+                self.build(&mut built);
                 let after = self.sources();
                 let same = |(path, at): (&PathBuf, &Option<SystemTime>)| {
                     sources.get(path).is_none_or(|before| before == at)
@@ -215,13 +239,7 @@ impl State {
         Some(match first {
             "" => self.root.join("web/index.html"),
             // The same layout as `just web-dist` makes.
-            "three" => {
-                let from = match rest {
-                    "three.module.js" | "three.core.js" => "build",
-                    _ => "examples/jsm/controls",
-                };
-                self.args.three_js.join(from).join(rest)
-            }
+            "page" => self.builds().join(PAGE).join(rest),
             "fonts" => self.args.fonts.join(rest),
             "wasm" => self.builds().join(rest),
             "gen" => self.root.join("gen").join(rest),
@@ -300,10 +318,10 @@ impl State {
         let _one = held(&self.old);
         if !to.join("web_bg.wasm").exists() {
             let has =
-                git(&["cat-file", "-e", &format!("{hash}:crates/web/Cargo.toml")]).status()?;
+                git(&["cat-file", "-e", &format!("{hash}:crates/wire/Cargo.toml")]).status()?;
             ensure!(
                 has.success(),
-                "{commit} is from before crates/web, so a page can't draw it: use `just diff`"
+                "{commit} is from before crates/wire, so this page can't draw with it: use `just diff`"
             );
             let sources = self.builds().join("sources");
             if sources.exists() {
@@ -321,7 +339,9 @@ impl State {
                 .arg(&archive)
                 .arg("--directory")
                 .arg(&sources))?;
-            self.make(&sources, &self.root.join("target/web-as-of"), &to)?;
+            let target = self.root.join("target/web-as-of");
+            compile(&sources, &target, &[DRAWS])?;
+            bind(&target, DRAWS, &to)?;
         }
         Ok(json!({ "build": build }))
     }
@@ -367,6 +387,11 @@ impl State {
         }
         match path.as_str() {
             "api/news" => return Ok(data(&self.news(asked("since").parse().unwrap_or(0)))),
+            "" if held(&self.news).page == 0 => {
+                let page = Cursor::new(WAITING);
+                let kind = "text/html; charset=utf-8";
+                return Ok(reply(200, kind, Box::new(page), WAITING.len()));
+            }
             "fonts/index.json" => {
                 let mut names = Vec::new();
                 for entry in fs::read_dir(&self.args.fonts)? {
@@ -393,6 +418,30 @@ impl State {
         let length = file.metadata()?.len() as usize;
         Ok(reply(200, kind, Box::new(file), length))
     }
+}
+
+/// Where cargo puts a crate's wasm.
+fn module(target: &Path, name: &str) -> PathBuf {
+    target.join(format!("wasm32-unknown-unknown/web/{name}.wasm"))
+}
+
+/// Builds crates of the sources in a folder to wasm.
+fn compile(sources: &Path, target: &Path, crates: &[&str]) -> anyhow::Result<()> {
+    let mut cargo = Command::new("cargo");
+    cargo.args(["build", "--profile", "web", "--color", "never"]);
+    cargo.args(["--target", "wasm32-unknown-unknown", "--target-dir"]);
+    cargo.arg(target);
+    for name in crates {
+        cargo.args(["--package", name]);
+    }
+    run(cargo.current_dir(sources))
+}
+
+/// Writes a crate's module and the JavaScript that calls it to a folder.
+fn bind(target: &Path, name: &str, to: &Path) -> anyhow::Result<()> {
+    let mut bindgen = Command::new("wasm-bindgen");
+    bindgen.args(["--target", "web", "--no-typescript", "--out-dir"]);
+    run(bindgen.arg(to).arg(module(target, name)))
 }
 
 /// Runs a command, whose errors are what it wrote to stderr.

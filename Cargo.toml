@@ -9,8 +9,11 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+catalog = { path = "crates/catalog" }
 generator = { path = "crates/generator" }
 kernel-brepkit = { path = "crates/kernel-brepkit" }
+viewer = { path = "crates/viewer" }
+wire = { path = "crates/wire" }
 
 [profile.dev]
 opt-level = 1
