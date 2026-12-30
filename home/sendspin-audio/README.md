@@ -16,7 +16,7 @@ Put `\n` in a name to break it over two lines: `"paho\noffice"`.
   with its stick-on antenna, up to 20 x 40 mm
 * PCM5102A DAC board, 17 x 32.3 mm
 * 3 panel-mount RCA jacks with a 7.7 mm thread
-* 390 ohm resistor
+* 240 ohm and 110 ohm resistors, and a 100 nF ceramic capacitor, for S/PDIF
 
 ## Wiring
 
