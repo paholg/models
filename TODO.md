@@ -6,6 +6,7 @@
 - Set up hosting
 - Add devcontainer/devconcurrent
 - Refactor the CSS
+- Licensing
 - Review and tweak each project:
   - [ ] `blood-on-the-clocktower-ghost`
   - [ ] `card-box`
