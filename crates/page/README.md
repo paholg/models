@@ -32,19 +32,16 @@ Everything but the page's HTML and CSS, in `static/`, is Rust, in `crates/`:
 * `wire` has what the page and the drawing module say to each other. The page
   also calls modules built from older commits, so a new field in it needs a
   default.
-* `serve` is the local server. It builds both modules, writes files to `gen/`,
-  opens them in OrcaSlicer, and builds the drawing module as of another
-  commit. It listens only on this computer, and takes orders only from its own
-  page.
+* `serve` is the local server. It builds both modules, and builds the drawing
+  module as of another commit. It listens only on this computer, and takes
+  orders only from its own page.
 
 In a devcontainer, the server runs from when the container starts, so each
 worktree can have its own. `devconcurrent up` starts the container, and serves
 the page at `http://<workspace>.models.test`. The server logs to
-`tmp/serve.log`. The container has no OrcaSlicer, so the page there leaves out
-opening files in it, but can still download them.
+`tmp/serve.log`.
 
-Without the server, the page leaves out what needs it: opening in OrcaSlicer,
-and comparing with commits. A commit from before `crates/draw` can't be
+Without the server, the page leaves out comparing with commits. A commit from before `crates/draw` can't be
 compared with here: use `just diff`.
 
 ## Keys

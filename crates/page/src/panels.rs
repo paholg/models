@@ -5,7 +5,6 @@ use glam::DVec3;
 use viewer::{ISO, Section, Tool, mm};
 use wire::Tuning;
 
-use crate::engine::Engine;
 use crate::js;
 use crate::module::Trouble;
 use crate::studio::{Against, Desk, Said};
@@ -108,19 +107,12 @@ pub fn Tools() -> Element {
     }
 }
 
-/// What is done with a file that is made.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum To {
-    Orca,
-    Disk,
-}
-
 #[component]
 pub fn Exports() -> Element {
     let desk = use_context::<Desk>();
     let mut said = use_signal(Said::default);
     let project = desk.design.generator;
-    let start = use_callback(move |(file, to): (String, To)| {
+    let start = use_callback(move |file: String| {
         let Some(session) = desk.session() else {
             return;
         };
@@ -128,17 +120,9 @@ pub fn Exports() -> Element {
         spawn(async move {
             let making = async {
                 let made = session.export(&file).await?;
-                let bytes = &made.bytes;
-                let done = match to {
-                    To::Disk => {
-                        js::download(&format!("{}-{file}", project.replace('/', "-")), bytes)?;
-                        format!("Downloaded {file}.")
-                    }
-                    To::Orca => {
-                        let path = Engine::open(project, &file, bytes).await?;
-                        format!("Opened {path} in OrcaSlicer.")
-                    }
-                };
+                let name = format!("{}-{file}", project.replace('/', "-"));
+                js::download(&name, &made.bytes)?;
+                let done = format!("Downloaded {file}.");
                 let lines = std::iter::once(done).chain(made.warnings);
                 Ok::<_, Trouble>(lines.collect::<Vec<_>>().join("\n"))
             };
@@ -151,8 +135,7 @@ pub fn Exports() -> Element {
 
     let shown = desk.shown.read();
     let session = desk.session();
-    let orca = (desk.engine.orca)();
-    let mut buttons: Vec<(String, String, String, To)> = Vec::new();
+    let mut buttons: Vec<(String, String, String)> = Vec::new();
     if let (Some(session), Some(shown)) = (&session, &*shown) {
         let name = &shown.name;
         let mut files = Vec::new();
@@ -164,35 +147,18 @@ pub fn Exports() -> Element {
             let uses = session.uses(name).into_iter();
             files.extend(uses.map(|name| (name.clone(), format!("{name}.3mf"))));
         }
-        if orca {
-            buttons.extend(files.iter().map(|(label, file)| {
-                let title = format!("Write gen/{project}/{file} and open it");
-                (
-                    format!("Open {label} in Orca"),
-                    title,
-                    file.clone(),
-                    To::Orca,
-                )
-            }));
-        }
         buttons.extend(files.into_iter().map(|(label, file)| {
             let title = "Download an OrcaSlicer project".into();
-            (format!("{label} 3MF"), title, file, To::Disk)
+            (format!("{label} 3MF"), title, file)
         }));
         if !shown.is_view {
             let title = "Download it as it prints, for any slicer".into();
-            buttons.push((
-                format!("{name} STL"),
-                title,
-                format!("{name}.stl"),
-                To::Disk,
-            ));
+            buttons.push((format!("{name} STL"), title, format!("{name}.stl")));
         }
         buttons.push((
             format!("{name} STEP"),
             "Download a STEP file".into(),
             format!("{name}.step"),
-            To::Disk,
         ));
     }
     let said = said.read();
@@ -200,11 +166,11 @@ pub fn Exports() -> Element {
         section {
             h2 { "Export" }
             div { id: "exports",
-                for (label , title , file , to) in buttons {
+                for (label , title , file) in buttons {
                     button {
                         key: "{label}",
                         title: "{title}",
-                        onclick: move |_| start.call((file.clone(), to)),
+                        onclick: move |_| start.call(file.clone()),
                         "{label}"
                     }
                 }

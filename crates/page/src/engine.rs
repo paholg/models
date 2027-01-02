@@ -24,8 +24,6 @@ struct News {
     page: u64,
     building: bool,
     error: Option<String>,
-    /// Whether the server can open files in OrcaSlicer.
-    orca: bool,
 }
 
 /// The module in use, and what it has.
@@ -52,8 +50,6 @@ pub struct Engine {
     pub last: Signal<Option<Rc<Module>>>,
     /// Whether there is a server: a static host has none.
     pub server: Signal<bool>,
-    /// Whether the server can open files in OrcaSlicer.
-    pub orca: Signal<bool>,
     pub building: Signal<bool>,
     /// Why there is no newer build, or no server.
     pub trouble: Signal<Option<String>>,
@@ -85,7 +81,6 @@ impl Engine {
             build: Signal::new(None),
             last: Signal::new(None),
             server: Signal::new(false),
-            orca: Signal::new(false),
             building: Signal::new(false),
             trouble: Signal::new(None),
             printer: Signal::new(
@@ -95,21 +90,6 @@ impl Engine {
             fonts: CopyValue::new(None),
             olds: CopyValue::new(HashMap::new()),
         }
-    }
-
-    /// Writes a file to `gen/`, by way of the server, and opens it in
-    /// OrcaSlicer. Returns the file's path.
-    pub async fn open(project: &str, file: &str, bytes: &Uint8Array) -> Result<String, String> {
-        #[derive(Deserialize)]
-        struct Opened {
-            path: String,
-        }
-        let (project, file) = (js::encoded(project), js::encoded(file));
-        let url = format!("api/open?project={project}&name={file}");
-        let reply = js::fetched(&url, Some(bytes)).await?;
-        let opened: Opened =
-            serde_json::from_str(&js::text(&reply).await?).map_err(|e| e.to_string())?;
-        Ok(opened.path)
     }
 
     pub fn set_printer(mut self, printer: Value) {
@@ -185,7 +165,6 @@ impl Engine {
             return;
         };
         self.server.set(true);
-        self.orca.set(news.orca);
         let page = news.page;
         let mut build = 0;
         loop {

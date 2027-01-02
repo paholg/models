@@ -4,9 +4,8 @@
 //! The server builds two wasm modules, `crates/page` and the one it draws
 //! with, `crates/draw`. It builds them again whenever a source changes, and
 //! tells the page, which loads a new `crates/draw` in place, and itself again
-//! if it changed. The server also does the few things a page can't: it writes
-//! files to `gen/`, opens them in OrcaSlicer, and builds the module that draws
-//! as of another commit.
+//! if it changed. The server also does what a page can't: it builds the module
+//! that draws as of another commit.
 //!
 //! It only listens on this computer. Another site open in the same browser
 //! could still send requests here, so each request has to name this server as
@@ -17,9 +16,8 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{Cursor, Read};
-use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -62,8 +60,6 @@ const PAGE: &str = "page";
 /// What a browser is shown until there is a page: it says how the first build
 /// is going.
 const WAITING: &str = include_str!("waiting.html");
-/// The largest file taken from the page.
-const LARGEST: u64 = 1 << 30;
 
 /// What the page is told of.
 #[derive(Default)]
@@ -84,12 +80,8 @@ struct State {
     args: Args,
     root: PathBuf,
     target: PathBuf,
-    /// Whether there is an OrcaSlicer to open files in: a devcontainer has none.
-    has_orca: bool,
     news: Mutex<News>,
     changed: Condvar,
-    /// The OrcaSlicer that was opened from here last.
-    orca: Mutex<Option<Child>>,
     /// Held while a commit is built, because builds share one directory.
     old: Mutex<()>,
 }
@@ -236,7 +228,6 @@ impl State {
             "page": news.page,
             "building": news.building,
             "error": news.error,
-            "orca": self.has_orca,
         })
     }
 
@@ -258,50 +249,6 @@ impl State {
             "wasm" => self.builds().join(rest),
             _ => self.root.join(STATIC).join(relative),
         })
-    }
-
-    /// Writes a file the page made to `gen/`, where `just generate` would.
-    fn save(&self, project: &str, name: &str, bytes: &[u8]) -> anyhow::Result<PathBuf> {
-        for part in [project, name] {
-            let plain = |c: char| c.is_ascii_alphanumeric() || "-_. ".contains(c);
-            ensure!(
-                !part.is_empty() && !part.starts_with('.') && part.chars().all(plain),
-                "{part:?} is no name for a file"
-            );
-        }
-        ensure!(name.ends_with(".3mf"), "{name} is not a 3MF file");
-        let folder = self.root.join("gen").join(project);
-        fs::create_dir_all(&folder)?;
-        let path = folder.join(name);
-        fs::write(&path, bytes).with_context(|| format!("writing {}", path.display()))?;
-        Ok(path)
-    }
-
-    /// Opens a file in OrcaSlicer, and closes the one opened from here last.
-    fn open(&self, path: &Path) -> anyhow::Result<()> {
-        let mut orca = held(&self.orca);
-        if let Some(mut last) = orca.take()
-            && last.try_wait()?.is_none()
-        {
-            // It leads a process group of its own, which reaches what it
-            // started too: Orca runs inside a sandbox wrapper.
-            Command::new("kill")
-                .args(["-TERM", "--", &format!("-{}", last.id())])
-                .status()?;
-            last.wait()?;
-        }
-        let opened = Command::new("orca-slicer")
-            .arg(path)
-            // Orca writes a result.json into its working directory.
-            .current_dir(std::env::temp_dir())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()
-            .context("opening orca-slicer")?;
-        *orca = Some(opened);
-        Ok(())
     }
 
     /// Builds the wasm module as of a commit, once, for the page to draw with
@@ -381,15 +328,7 @@ impl State {
             if !from.is_some_and(|from| ours.iter().any(|host| *host == from)) {
                 return Ok(text(403, "Only this server's own page may ask for that."));
             }
-            let mut bytes = Vec::new();
-            request.as_reader().take(LARGEST).read_to_end(&mut bytes)?;
             return Ok(match path.as_str() {
-                "api/open" => {
-                    let path = self.save(asked("project"), asked("name"), &bytes)?;
-                    self.open(&path)?;
-                    let path = path.strip_prefix(&self.root).unwrap_or(&path);
-                    data(&json!({ "path": path }))
-                }
                 "api/old" => data(&self.old(asked("commit"))?),
                 _ => text(404, "There is nothing here to do."),
             });
@@ -545,8 +484,6 @@ fn main() -> anyhow::Result<()> {
     ensure!(top.status.success(), "not in a git repo");
     let root = PathBuf::from(String::from_utf8(top.stdout)?.trim());
     let target = root.join(args.target_dir.as_deref().unwrap_or(Path::new("target")));
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let has_orca = std::env::split_paths(&path).any(|dir| dir.join("orca-slicer").is_file());
     let port = args.port;
     let server = Server::http(("127.0.0.1", port))
         .map_err(|e| anyhow::anyhow!("{e}"))
@@ -555,10 +492,8 @@ fn main() -> anyhow::Result<()> {
         args,
         root,
         target,
-        has_orca,
         news: Mutex::default(),
         changed: Condvar::new(),
-        orca: Mutex::default(),
         old: Mutex::default(),
     });
     println!("http://localhost:{port}");
