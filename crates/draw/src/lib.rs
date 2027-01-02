@@ -8,7 +8,7 @@
 //! A panic stops a wasm module for good, so whoever calls this has to load it
 //! again after one.
 
-mod draw;
+mod answer;
 
 use js_sys::{Array, ArrayBuffer, Uint8Array, WebAssembly};
 use wasm_bindgen::prelude::*;
@@ -55,7 +55,7 @@ fn answer(call: &str, buffers: &Array) -> Result<(String, Array), String> {
     let call: Call = serde_json::from_str(call).map_err(|e| e.to_string())?;
     let given: Vec<Uint8Array> = buffers.iter().map(JsCast::unchecked_into).collect();
     let made = Array::new();
-    let reply = draw::answer(call, &given, &made)?;
+    let reply = answer::answer(call, &given, &made)?;
     Ok((reply, made))
 }
 

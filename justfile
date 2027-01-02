@@ -7,6 +7,7 @@ check:
     # By way of uv, to make the environment ty.toml points at.
     uv --project python run ty check
     tombi lint --error-on-warnings
+    cargo machete
     cargo fmt --check
     cargo clippy --all-targets -- --deny warnings
     cargo test
@@ -71,29 +72,25 @@ diff against="HEAD" *projects:
 
 # Serve the models' page at http://localhost:8790, to pick, set up, draw, look over and open the
 # projects in a browser. It rebuilds as the sources change.
-web *args:
+serve *args:
     cargo run --quiet --release --package serve -- {{args}}
 
-# The same, and with SolidCraft's web app to open models in: a download of 130 MB.
-web-solidcraft *args:
-    SOLIDCRAFT_WEB=$(nix build .#solidcraft-web --no-link --print-out-paths) just web {{args}}
-
-# Write the page to dist/web, as files for any static host to serve.
-web-dist:
+# Write the page to dist/, as files for any static host to serve.
+dist:
     #!/usr/bin/env bash
     set -euo pipefail
-    cargo build --release --package web --package page --target wasm32-unknown-unknown
-    out=dist/web
+    cargo build --release --package draw --package page --target wasm32-unknown-unknown
+    out=dist
     rm -rf "$out"
     mkdir -p "$out"/{wasm,page,fonts}
-    cp web/*.{html,css} "$out"
+    cp crates/page/static/* "$out"
     # crates/serve serves the same layout.
     release=target/wasm32-unknown-unknown/release
-    wasm-bindgen --target web --no-typescript --out-dir "$out/wasm" "$release/web.wasm"
+    wasm-bindgen --target web --no-typescript --out-dir "$out/wasm" "$release/draw.wasm"
     wasm-bindgen --target web --no-typescript --out-dir "$out/page" "$release/page.wasm"
     # Only the features that Rust's wasm uses already: with all of them, wasm-opt writes a module
     # that browsers refuse.
-    for module in "$out"/{wasm/web,page/page}_bg.wasm; do
+    for module in "$out"/{wasm/draw,page/page}_bg.wasm; do
         wasm-opt -O2 --strip-debug --strip-producers --enable-bulk-memory \
             --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
             --enable-reference-types --enable-multivalue "$module" -o "$module"

@@ -1,9 +1,9 @@
 //! The models' page, served to this computer's browser while its sources
-//! change: `just web`.
+//! change: `just serve`.
 //!
 //! The server builds two wasm modules, `crates/page` and the one it draws
-//! with, `crates/web`. It builds them again whenever a source changes, and
-//! tells the page, which loads a new `crates/web` in place, and itself again
+//! with, `crates/draw`. It builds them again whenever a source changes, and
+//! tells the page, which loads a new `crates/draw` in place, and itself again
 //! if it changed. The server also does the few things a page can't: it writes
 //! files to `gen/`, opens them in OrcaSlicer, and builds the module that draws
 //! as of another commit.
@@ -35,10 +35,6 @@ struct Args {
     /// The fonts that projects set text in.
     #[arg(long, env = "WEB_FONTS")]
     fonts: PathBuf,
-
-    /// SolidCraft's web app, unpacked, to open models in: optional.
-    #[arg(long, env = "SOLIDCRAFT_WEB")]
-    solidcraft: Option<PathBuf>,
 }
 
 type Reply = Response<Box<dyn Read + Send>>;
@@ -48,7 +44,9 @@ const LOOK_EVERY: Duration = Duration::from_millis(250);
 /// How long a page that waits for news is kept waiting.
 const NEWS_WITHIN: Duration = Duration::from_secs(25);
 /// The crates that the page is made of: the one that draws, and the page.
-const DRAWS: &str = "web";
+const DRAWS: &str = "draw";
+/// Where the page's own files are that aren't built.
+const STATIC: &str = "crates/page/static";
 const PAGE: &str = "page";
 /// What a browser is shown until there is a page: it says how the first build
 /// is going.
@@ -157,15 +155,17 @@ impl State {
         // be the one at fault.
         let crates = [
             "catalog",
+            "draw",
             "generator",
             "kernel-brepkit",
             "page",
             "viewer",
-            "web",
             "wire",
         ];
         for name in crates {
-            files(&self.root.join("crates").join(name), &mut all);
+            let own = self.root.join("crates").join(name);
+            files(&own.join("src"), &mut all);
+            all.push(own.join("Cargo.toml"));
         }
         all.push(self.root.join("Cargo.toml"));
         all.push(self.root.join("Cargo.lock"));
@@ -174,7 +174,7 @@ impl State {
 
     fn page(&self) -> BTreeMap<PathBuf, Option<SystemTime>> {
         let mut all = Vec::new();
-        files(&self.root.join("web"), &mut all);
+        files(&self.root.join(STATIC), &mut all);
         stamped(all)
     }
 
@@ -222,7 +222,6 @@ impl State {
             "page": news.page,
             "building": news.building,
             "error": news.error,
-            "solidcraft": self.args.solidcraft.is_some(),
         })
     }
 
@@ -237,17 +236,12 @@ impl State {
         }
         let (first, rest) = path.split_once('/').unwrap_or((path, ""));
         Some(match first {
-            "" => self.root.join("web/index.html"),
-            // The same layout as `just web-dist` makes.
+            "" => self.root.join(STATIC).join("index.html"),
+            // The same layout as `just dist` makes.
             "page" => self.builds().join(PAGE).join(rest),
             "fonts" => self.args.fonts.join(rest),
             "wasm" => self.builds().join(rest),
-            "gen" => self.root.join("gen").join(rest),
-            "solidcraft" => {
-                let rest = if rest.is_empty() { "index.html" } else { rest };
-                self.args.solidcraft.as_ref()?.join(rest)
-            }
-            _ => self.root.join("web").join(relative),
+            _ => self.root.join(STATIC).join(relative),
         })
     }
 
@@ -260,11 +254,7 @@ impl State {
                 "{part:?} is no name for a file"
             );
         }
-        let kind = Path::new(name).extension().and_then(|kind| kind.to_str());
-        ensure!(
-            matches!(kind, Some("3mf" | "step")),
-            "{name} is neither a 3MF nor a STEP file"
-        );
+        ensure!(name.ends_with(".3mf"), "{name} is not a 3MF file");
         let folder = self.root.join("gen").join(project);
         fs::create_dir_all(&folder)?;
         let path = folder.join(name);
@@ -316,12 +306,12 @@ impl State {
         let build = format!("as-of/{hash}");
         let to = self.builds().join(&build);
         let _one = held(&self.old);
-        if !to.join("web_bg.wasm").exists() {
+        if !to.join("draw_bg.wasm").exists() {
             let has =
-                git(&["cat-file", "-e", &format!("{hash}:crates/wire/Cargo.toml")]).status()?;
+                git(&["cat-file", "-e", &format!("{hash}:crates/draw/Cargo.toml")]).status()?;
             ensure!(
                 has.success(),
-                "{commit} is from before crates/wire, so this page can't draw with it: use `just diff`"
+                "{commit} is from before crates/draw, so this page can't draw with it: use `just diff`"
             );
             let sources = self.builds().join("sources");
             if sources.exists() {
@@ -373,11 +363,9 @@ impl State {
             let mut bytes = Vec::new();
             request.as_reader().take(LARGEST).read_to_end(&mut bytes)?;
             return Ok(match path.as_str() {
-                "api/save" | "api/open" => {
+                "api/open" => {
                     let path = self.save(asked("project"), asked("name"), &bytes)?;
-                    if url.starts_with("/api/open") {
-                        self.open(&path)?;
-                    }
+                    self.open(&path)?;
                     let path = path.strip_prefix(&self.root).unwrap_or(&path);
                     data(&json!({ "path": path }))
                 }

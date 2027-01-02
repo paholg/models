@@ -13,9 +13,9 @@ with brepkit and sliced in OrcaSlicer.
 * `crates/kernel-brepkit`: implements `Kernel` with brepkit. It is the only
   AGPL dependency.
 * `crates/cli`: the `models` command line. The `Printer` is defined here.
-* `crates/page`, `viewer`, `web` and `wire`, and `web/`: a page that draws,
-  shows, compares and exports the projects in a browser, as wasm. It is a
-  proof of concept: see `web/README.md`. `crates/serve` is its local server.
+* `crates/page`, `viewer`, `draw` and `wire`: a page that draws, shows,
+  compares and exports the projects in a browser, as wasm. See
+  `crates/page/README.md`. `crates/serve` is its local server.
 * `crates/catalog`: the categories and names that the page lists projects by.
 * `<scope>/<thing>/`: the files a project includes (SVGs, JSON), and its
   README.
@@ -83,7 +83,7 @@ object uses through the `Draw` that its closure receives.
   (what touches the bed, and what overhangs).
 * `just view PROJECT OBJECT` opens an object or view in FreeCAD, with its
   pieces named, colored and grouped.
-* `just web` serves the models' page, and rebuilds it as the sources change.
+* `just serve` serves the models' page, and rebuilds it as the sources change.
 * `just diff [COMMIT] [PROJECT...]` opens FreeCAD on what the changes since
   a commit (HEAD by default) do to each piece. It builds the command line at
   that commit to draw the old version, so the commit must already have the

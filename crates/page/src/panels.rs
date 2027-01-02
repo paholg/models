@@ -113,7 +113,6 @@ pub fn Tools() -> Element {
 enum To {
     Orca,
     Disk,
-    SolidCraft,
 }
 
 #[component]
@@ -124,12 +123,6 @@ pub fn Exports() -> Element {
     let start = use_callback(move |(file, to): (String, To)| {
         let Some(session) = desk.session() else {
             return;
-        };
-        // A window has to be opened at the click itself, before there is
-        // anything to show in it.
-        let tab = match to {
-            To::SolidCraft => js::window().open_with_url("about:blank").ok().flatten(),
-            _ => None,
         };
         said.set(Said::good(format!("Making {file}…")));
         spawn(async move {
@@ -142,24 +135,8 @@ pub fn Exports() -> Element {
                         format!("Downloaded {file}.")
                     }
                     To::Orca => {
-                        let path = Engine::save(project, &file, bytes, true).await?;
+                        let path = Engine::open(project, &file, bytes).await?;
                         format!("Opened {path} in OrcaSlicer.")
-                    }
-                    To::SolidCraft => {
-                        let path = Engine::save(project, &file, bytes, false).await?;
-                        let tab = tab
-                            .as_ref()
-                            .ok_or_else(|| "The browser blocked its tab.".to_string())?;
-                        let url = format!("solidcraft/?open={}", js::encoded(&format!("/{path}")));
-                        // An address is relative to the tab's own page, which
-                        // is blank.
-                        let base = js::window().location().href().map_err(|e| js::said(&e))?;
-                        let url =
-                            web_sys::Url::new_with_base(&url, &base).map_err(|e| js::said(&e))?;
-                        tab.location()
-                            .set_href(&url.href())
-                            .map_err(|e| js::said(&e))?;
-                        format!("Opened {path} in SolidCraft.")
                     }
                 };
                 let lines = std::iter::once(done).chain(made.warnings);
@@ -167,22 +144,14 @@ pub fn Exports() -> Element {
             };
             match making.await {
                 Ok(done) => said.set(Said::good(done)),
-                Err(trouble) => {
-                    if let Some(tab) = &tab {
-                        let _ = tab.close();
-                    }
-                    said.set(Said::of(&trouble).unwrap_or_default());
-                }
+                Err(trouble) => said.set(Said::of(&trouble).unwrap_or_default()),
             }
         });
     });
 
     let shown = desk.shown.read();
     let session = desk.session();
-    let (server, solidcraft) = match *desk.engine.server.read() {
-        Some(server) => (true, server.solidcraft),
-        None => (false, false),
-    };
+    let server = (desk.engine.server)();
     let mut buttons: Vec<(String, String, String, To)> = Vec::new();
     if let (Some(session), Some(shown)) = (&session, &*shown) {
         let name = &shown.name;
@@ -219,17 +188,12 @@ pub fn Exports() -> Element {
                 To::Disk,
             ));
         }
-        let step = format!("{name}.step");
         buttons.push((
             format!("{name} STEP"),
             "Download a STEP file".into(),
-            step.clone(),
+            format!("{name}.step"),
             To::Disk,
         ));
-        if solidcraft {
-            let title = "Open its STEP file in a tab of its own".into();
-            buttons.push((format!("{name} in SolidCraft"), title, step, To::SolidCraft));
-        }
     }
     let said = said.read();
     rsx! {
@@ -355,7 +319,7 @@ pub fn Measured() -> Element {
 pub fn Changes() -> Element {
     let desk = use_context::<Desk>();
     let ready = desk.session().is_some();
-    let server = desk.engine.server.read().is_some();
+    let server = (desk.engine.server)();
     let last = desk.engine.last.read().is_some();
     let pinned = desk.pinned.read().is_some();
     let changes = desk.changes.read();

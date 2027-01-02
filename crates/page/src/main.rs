@@ -1,7 +1,7 @@
 //! The models' page: a list of designs, and for each a studio to set it up,
 //! draw it, look it over and export it in.
 //!
-//! The page doesn't draw designs itself. It loads `crates/web`, a wasm module
+//! The page doesn't draw designs itself. It loads `crates/draw`, a wasm module
 //! of its own, to do that, so that a change to a design's code shows without
 //! the page losing anything.
 

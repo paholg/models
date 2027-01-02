@@ -140,9 +140,9 @@ impl Module {
                 .map(|url| url.href())
                 .map_err(|e| js::said(&e))
         };
-        let glue = url("web.js")?;
+        let glue = url("draw.js")?;
         let compiling =
-            WebAssembly::compile_streaming(&js::window().fetch_with_str(&url("web_bg.wasm")?));
+            WebAssembly::compile_streaming(&js::window().fetch_with_str(&url("draw_bg.wasm")?));
         let module = JsFuture::from(compiling).await.map_err(|e| js::said(&e))?;
         let module: WebAssembly::Module = module.unchecked_into();
         let calls = js::import(&glue).await?;

@@ -36,7 +36,7 @@ If you'd like a nice command palette to explore multiple projects, run
 listed in `flake.nix`.
 
 To pick, set up, look over and export the projects in a browser instead, run
-`just web`. It is a proof of concept: see [its README](web/README.md).
+`just serve`. See [its README](crates/page/README.md).
 
 ## G-code
 

@@ -52,5 +52,4 @@ features = [
   "Worker",
   "WorkerOptions",
   "WorkerType",
-  "console",
 ]

@@ -24,13 +24,6 @@ struct News {
     page: u64,
     building: bool,
     error: Option<String>,
-    solidcraft: bool,
-}
-
-/// What a server can do. A static host has none.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Server {
-    pub solidcraft: bool,
 }
 
 /// The module in use, and what it has.
@@ -55,7 +48,8 @@ pub struct Engine {
     pub build: Signal<Option<Rc<Build>>>,
     /// The module before it, to draw with what the code was.
     pub last: Signal<Option<Rc<Module>>>,
-    pub server: Signal<Option<Server>>,
+    /// Whether there is a server: a static host has none.
+    pub server: Signal<bool>,
     pub building: Signal<bool>,
     /// Why there is no newer build, or no server.
     pub trouble: Signal<Option<String>>,
@@ -86,7 +80,7 @@ impl Engine {
         Self {
             build: Signal::new(None),
             last: Signal::new(None),
-            server: Signal::new(None),
+            server: Signal::new(false),
             building: Signal::new(false),
             trouble: Signal::new(None),
             printer: Signal::new(
@@ -99,24 +93,18 @@ impl Engine {
     }
 
     /// Writes a file to `gen/`, by way of the server, and opens it in
-    /// OrcaSlicer if `open` is set. Returns the file's path.
-    pub async fn save(
-        project: &str,
-        file: &str,
-        bytes: &Uint8Array,
-        open: bool,
-    ) -> Result<String, String> {
+    /// OrcaSlicer. Returns the file's path.
+    pub async fn open(project: &str, file: &str, bytes: &Uint8Array) -> Result<String, String> {
         #[derive(Deserialize)]
-        struct Saved {
+        struct Opened {
             path: String,
         }
-        let what = if open { "open" } else { "save" };
         let (project, file) = (js::encoded(project), js::encoded(file));
-        let url = format!("api/{what}?project={project}&name={file}");
+        let url = format!("api/open?project={project}&name={file}");
         let reply = js::fetched(&url, Some(bytes)).await?;
-        let saved: Saved =
+        let opened: Opened =
             serde_json::from_str(&js::text(&reply).await?).map_err(|e| e.to_string())?;
-        Ok(saved.path)
+        Ok(opened.path)
     }
 
     pub fn set_printer(mut self, printer: Value) {
@@ -191,9 +179,7 @@ impl Engine {
             self.trouble.set(loaded.err());
             return;
         };
-        self.server.set(Some(Server {
-            solidcraft: news.solidcraft,
-        }));
+        self.server.set(true);
         let page = news.page;
         let mut build = 0;
         loop {
