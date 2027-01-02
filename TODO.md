@@ -1,5 +1,33 @@
 # TODO
 
+## Models' page
+
+- Set up CI
+- Set up hosting
+- Add devcontainer/devconcurrent
+- Refactor the CSS
+- Review and tweak each project:
+  - [ ] `blood-on-the-clocktower-ghost`
+  - [ ] `card-box`
+  - [ ] `card-box-fits`
+  - [ ] `feast-for-odin`
+  - [ ] `fox-in-the-forest-box`
+  - [ ] `fox-in-the-forest-score`
+  - [ ] `jenga-box`
+  - [ ] `magic-octagon-coin`
+  - [ ] `magic-octagon-coin-120`
+  - [ ] `magic-octagon-gold`
+  - [ ] `magic-octagon-rotating`
+  - [ ] `set-box`
+  - [ ] `the-crew-deep-sea`
+  - [ ] `the-crew-journey`
+  - [ ] `dining-light-louver`
+  - [ ] `espresso-tray`
+  - [ ] `paper-s3-wallplate`
+  - [ ] `party-sign`
+  - [ ] `sendspin-audio`
+  - [ ] `sunlight-lamp-mount`
+
 ## Blood on the Clocktower
 
 - Print the travelers' roses
