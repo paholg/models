@@ -51,9 +51,14 @@ use crate::{
 
 // The case
 
-const WALL: f64 = 1.6;
-const FLOOR: f64 = 1.2;
-const LID_T: f64 = 1.6;
+/// The walls' thickness. A case with walls 1.6 mm thick felt flimsy.
+const WALL: f64 = 2.4;
+/// The thickness of the USB wall round the USB receptacle, at the bottom of
+/// the recess there. The receptacle only reaches this far through the wall, so
+/// a plug would not go all the way in if the whole wall were thicker.
+const USB_WALL: f64 = 1.6;
+const FLOOR: f64 = 2.0;
+const LID_T: f64 = 2.4;
 /// The radius of the case's corners, seen from above.
 const CORNER_R: f64 = 3.0;
 /// The radius of the cavity's corners. It is small because a board's square
@@ -75,8 +80,8 @@ const LEAD_IN: f64 = 0.4;
 /// The XIAO ESP32S3: across, and along from its USB end.
 const ESP: [f64; 2] = [17.8, 21.0];
 /// How far the USB receptacle sticks out past the end of the ESP32's board.
-/// It is about as much as the wall's thickness, so the receptacle's end is
-/// about level with the outside of the wall, and any plug reaches it.
+/// It is about as much as `USB_WALL`, so the receptacle's end is about level
+/// with the bottom of the recess in the wall, and any plug reaches it.
 const USB_OVERHANG: f64 = 1.53;
 /// The metal shield on the ESP32's board: from where to where across the
 /// board, and along it from its USB end.
@@ -109,6 +114,12 @@ const USB_ABOVE_BOARD: f64 = 1.6;
 const USB_SHELL: [f64; 2] = [8.94, 3.21];
 /// Room around that shell in the wall.
 const USB_CLEAR: f64 = 0.35;
+/// The bottom of the recess in the outside of the USB wall, across and high. It
+/// takes the body of a USB-C plug, which is up to 12.35 x 6.5 mm, and is wide
+/// enough that the holes for the LEDs are in it too.
+const USB_RECESS: [f64; 2] = [15.8, 7.2];
+/// The radius of the corners of that recess, at its bottom.
+const USB_RECESS_R: f64 = 1.5;
 /// The holes that show the ESP32's two LEDs, which are on the board's top, one
 /// on each side of the USB receptacle and 3.9 mm behind the board's end: across
 /// and high.
@@ -164,7 +175,8 @@ const RIB_FROM_CORNER: f64 = 2.0;
 
 /// The label for the ESP32's user LED, whose hole is the one nearest the case's
 /// corner. The label is in the lid's top, at the edge over that hole, and an
-/// arrow in the USB wall points from there down to the hole. The firmware lights the LED when the player's
+/// arrow in the USB wall points from there down to the hole, and ends above the
+/// recess that the hole is in. The firmware lights the LED when the player's
 /// output is S/PDIF, and turns it off when the output is analog.
 const LED_LABEL: &str = "spdif";
 /// The height that the label's capitals would have. Smaller letters would have
@@ -176,10 +188,10 @@ const LED_LABEL_FROM_EDGE: f64 = 0.8;
 /// wider head would reach the curve of the case's corner.
 const LED_ARROW: [f64; 3] = [0.8, 2.0, 1.6];
 /// How deep the arrow is inlaid in the wall. It is two lines of a 0.4 mm
-/// nozzle, and leaves two more of the wall behind it.
+/// nozzle, and the wall behind it is twice as thick.
 const LED_ARROW_D: f64 = 0.8;
-/// The gap between the arrow and the chamfers at its ends: the one on the
-/// hole, and the one on the wall's top.
+/// The gap between the arrow and what is at its ends: the recess in the USB
+/// wall, and the chamfer on the wall's top.
 const LED_ARROW_GAP: f64 = 0.5;
 
 // The posts and catches that hold the boards down
@@ -236,7 +248,7 @@ const LIP_LEAN: f64 = 0.3;
 /// The gap between the lip and the walls. The lip's crush ribs fill it.
 const LIP_GAP: f64 = 0.1;
 /// How far the walls squash each crush rib on the lip.
-const LIP_CRUSH: f64 = 0.1;
+const LIP_CRUSH: f64 = 0.15;
 /// How far a crush rib is from the end of its stretch of the lip. It is
 /// small so that the rib stands clear of the snap's groove.
 const LIP_RIB_FROM_END: f64 = 1.4;
@@ -249,9 +261,10 @@ const LIP_LEAST: f64 = 2.0;
 /// lip.
 const NUT_ROOM: f64 = 0.5;
 /// How far a snap's ridge stands out from the lip. Less the lip's gap, this
-/// is how far the ridge catches in its groove. A catch of 0.6 mm pulled hard
-/// enough on the lip to break it off the lid.
-const SNAP: f64 = 0.55;
+/// is how far the ridge catches in its groove. A catch of 0.45 mm held the lid
+/// a little loosely. A catch of 0.6 mm pulled hard enough to break a lip 1.6 mm
+/// thick off the lid.
+const SNAP: f64 = 0.6;
 /// The height of the flat top of a ridge.
 const SNAP_FLAT: f64 = 0.6;
 /// The top of that flat, below the lid's underside.
@@ -348,7 +361,7 @@ pub struct Params {
     /// How far an RCA jack reaches into the case from the inside of the
     /// wall, with its solder tab bent as it will be. The jacks this was
     /// drawn for are 17.5 mm from the start of their thread to the end of
-    /// their solder tab, of which a 1 mm washer and the wall take 2.6 mm.
+    /// their solder tab, of which a 1 mm washer and the wall take 3.4 mm.
     #[schemars(range(min = 5.0, max = 30.0))]
     pub rca_depth: f64,
     /// The thickness of the XIAO ESP32S3's board.
@@ -375,7 +388,7 @@ impl Default for Params {
             rca_nut: 12.0,
             rca_washer: 14.9,
             rca_pitch: 18.0,
-            rca_depth: 14.9,
+            rca_depth: 14.1,
             esp_thickness: 1.25,
             dac_thickness: 1.65,
             board_clear: 0.1,
@@ -711,12 +724,18 @@ impl Case {
         Ok(label.moved(from - lo))
     }
 
+    /// The top of the recess round the USB receptacle, at the outside of the
+    /// wall, where the recess is largest.
+    fn usb_recess_top(&self) -> f64 {
+        self.usb().y + USB_RECESS[1] / 2.0 + WALL - USB_WALL
+    }
+
     /// The arrow that points down to the hole for the ESP32's user LED, as seen
     /// from outside the USB wall.
     fn led_arrow(&self) -> Profile {
         let [shaft, wide, head] = LED_ARROW;
         let x = self.led_x();
-        let tip = self.led_z() + LED_HOLE[1] / 2.0 + SMALL_CHAMFER + LED_ARROW_GAP;
+        let tip = self.usb_recess_top() + LED_ARROW_GAP;
         let top = self.z_rim - SMALL_CHAMFER - LED_ARROW_GAP;
         let neck = tip + head;
         Profile::polygon(&[
@@ -1034,7 +1053,18 @@ impl Drawing<'_> {
     fn usb_opening(&self) -> Result<Solid, Failed> {
         let shell = DVec2::from(USB_SHELL) + DVec2::splat(2.0 * USB_CLEAR);
         let hole = rrect(self.of.usb(), shell, shell.y / 2.0 - 0.1);
-        self.through(&hole, across, -WALL, 0.0, true)
+        self.through(&hole, across, -USB_WALL, 0.0, true)
+    }
+
+    /// The recess in the outside of the USB wall for the body of the plug. Its
+    /// sides slope out at 45 degrees, so that its top prints without support.
+    fn usb_recess(&self) -> Result<Solid, Failed> {
+        let bottom = rrect(self.of.usb(), DVec2::from(USB_RECESS), USB_RECESS_R);
+        let deep = WALL - USB_WALL;
+        self.draw.loft(&[
+            bottom.offset(deep + PAST)?.on(across(-WALL - PAST)),
+            bottom.on(across(-USB_WALL)),
+        ])
     }
 
     /// The holes in the USB wall that show the ESP32's LEDs.
@@ -1045,7 +1075,7 @@ impl Drawing<'_> {
             .map(|side| {
                 let at = dvec2(self.of.usb().x + side * LED_HOLE_ASIDE, self.of.led_z());
                 let hole = rrect(at, size, size.x / 2.0 - 0.1);
-                self.through(&hole, across, -WALL, 0.0, true)
+                self.through(&hole, across, -USB_WALL, 0.0, true)
             })
             .collect()
     }
@@ -1092,7 +1122,7 @@ impl Drawing<'_> {
             cavity.offset(LEAD_IN)?.on(level(of.z_rim)),
         ])?;
         let mut body = vec![shell.cut(&hollow)?];
-        let mut cuts = vec![self.usb_opening()?];
+        let mut cuts = vec![self.usb_recess()?, self.usb_opening()?];
         for board in [&of.esp, &of.dac] {
             body.extend(self.cradle(board)?);
             body.extend(self.catches(board)?);
@@ -1634,8 +1664,8 @@ mod tests {
     #[test]
     fn the_case_is_as_wide_as_two_jacks_reach_and_as_long_as_the_dac_and_a_jack() {
         let case = Case::new(&Params::default()).unwrap();
-        assert!((case.w - 47.35).abs() < 1e-9, "{}", case.w);
-        assert!((case.l - 52.6).abs() < 1e-9, "{}", case.l);
+        assert!((case.w - 46.55).abs() < 1e-9, "{}", case.w);
+        assert!((case.l - 51.8).abs() < 1e-9, "{}", case.l);
         // The S/PDIF jack stops short of the right jack.
         let tip = -case.w / 2.0 + case.p.rca_depth;
         assert!(tip < case.rca_xs()[0] - RCA_BODY / 2.0);
@@ -1674,6 +1704,22 @@ mod tests {
                 assert!(groove > stretch.ribs()[0] + RIB_W / 2.0 + 0.2);
             }
         }
+    }
+
+    #[test]
+    fn a_usb_plug_reaches_the_receptacle_through_the_thick_wall() {
+        let case = Case::new(&Params::default()).unwrap();
+        const { assert!(USB_WALL - USB_OVERHANG < 0.1) };
+        // The largest body that the USB-C standard allows a plug.
+        const { assert!(USB_RECESS[0] > 12.35 && USB_RECESS[1] > 6.5) };
+        // The holes for the LEDs, with their chamfers, are in the recess.
+        const LED_EDGE: f64 = LED_HOLE_ASIDE + LED_HOLE[0] / 2.0 + SMALL_CHAMFER;
+        const { assert!(LED_EDGE < USB_RECESS[0] / 2.0) };
+        // The recess stays above the chamfer on the bottom of the case, and
+        // clear of the arrow's top.
+        let bottom = 2.0 * case.usb().y - case.usb_recess_top();
+        assert!(bottom > EDGE_CHAMFER + 1.0, "{bottom}");
+        assert!(case.usb_recess_top() + LED_ARROW_GAP + LED_ARROW[2] < case.z_rim - 1.0);
     }
 
     #[test]
