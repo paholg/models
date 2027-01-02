@@ -1,0 +1,26 @@
+{
+  "name": "models",
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "models",
+  "workspaceFolder": "/workspace",
+  "initializeCommand": "docker volume create models-nix && docker volume create models-cache",
+  "postStartCommand": ".devcontainer/post_start.sh",
+  "remoteEnv": {
+    "SERVE_HOST": "${localWorkspaceFolderBasename}.models.test"
+  },
+  "forwardPorts": [
+    8790
+  ],
+  "customizations": {
+    "devconcurrent": {
+      "proxy": {
+        "enable": true,
+        "services": {
+          "models": {
+            "httpProxyPort": 8790
+          }
+        }
+      }
+    }
+  }
+}

@@ -24,6 +24,8 @@ struct News {
     page: u64,
     building: bool,
     error: Option<String>,
+    /// Whether the server can open files in OrcaSlicer.
+    orca: bool,
 }
 
 /// The module in use, and what it has.
@@ -50,6 +52,8 @@ pub struct Engine {
     pub last: Signal<Option<Rc<Module>>>,
     /// Whether there is a server: a static host has none.
     pub server: Signal<bool>,
+    /// Whether the server can open files in OrcaSlicer.
+    pub orca: Signal<bool>,
     pub building: Signal<bool>,
     /// Why there is no newer build, or no server.
     pub trouble: Signal<Option<String>>,
@@ -81,6 +85,7 @@ impl Engine {
             build: Signal::new(None),
             last: Signal::new(None),
             server: Signal::new(false),
+            orca: Signal::new(false),
             building: Signal::new(false),
             trouble: Signal::new(None),
             printer: Signal::new(
@@ -180,6 +185,7 @@ impl Engine {
             return;
         };
         self.server.set(true);
+        self.orca.set(news.orca);
         let page = news.page;
         let mut build = 0;
         loop {

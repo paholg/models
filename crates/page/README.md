@@ -37,6 +37,12 @@ Everything but the page's HTML and CSS, in `static/`, is Rust, in `crates/`:
   commit. It listens only on this computer, and takes orders only from its own
   page.
 
+In a devcontainer, the server runs from when the container starts, so each
+worktree can have its own. `devconcurrent up` starts the container, and serves
+the page at `http://<workspace>.models.test`. The server logs to
+`tmp/serve.log`. The container has no OrcaSlicer, so the page there leaves out
+opening files in it, but can still download them.
+
 Without the server, the page leaves out what needs it: opening in OrcaSlicer,
 and comparing with commits. A commit from before `crates/draw` can't be
 compared with here: use `just diff`.

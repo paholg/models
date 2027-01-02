@@ -1,0 +1,31 @@
+services:
+  models:
+    build:
+      context: .
+    init: true
+    command: sleep infinity
+    volumes:
+      - ..:/workspace:cached
+      - nix:/nix
+      - cache:/cache
+      - target:/target
+    environment:
+      CARGO_HOME: /cache/cargo
+      SCCACHE_DIR: /cache/sccache
+      # The container's builds are kept apart from the host's, which are in the
+      # worktree's own target/, so that neither waits for or undoes the other's.
+      CARGO_TARGET_DIR: /target
+
+volumes:
+  # Each workspace has its own target volume, because cargo can't share one
+  # between worktrees: https://github.com/rust-lang/cargo/issues/12516
+  target:
+  # Every workspace shares these. They are external, so that destroying one
+  # workspace doesn't remove them, and devcontainer.json's initializeCommand
+  # creates them.
+  nix:
+    name: models-nix
+    external: true
+  cache:
+    name: models-cache
+    external: true

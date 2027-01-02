@@ -4,7 +4,6 @@
 
 - Set up CI
 - Set up hosting
-- Add devcontainer/devconcurrent
 - Refactor the CSS
 - Licensing
 - Review and tweak each project:

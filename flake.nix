@@ -81,6 +81,9 @@
             '';
           };
 
+        # The version crates/draw asks for.
+        wasm-bindgen = pkgs.wasm-bindgen-cli_0_2_130;
+
         # Every font a model names.
         fonts = [
           pkgs.liberation_ttf
@@ -164,8 +167,6 @@
               typst
               unzip
               util-linux
-              # The version crates/draw asks for.
-              wasm-bindgen-cli_0_2_130
               xdg-utils
             ]
             ++ [
@@ -173,6 +174,7 @@
               orca-slicer
               rust
               uv
+              wasm-bindgen
             ];
 
           # src/libslic3r/PrintConfig.cpp defines every setting; resources/profiles holds
@@ -187,6 +189,23 @@
           WEB_FONTS = web-fonts;
 
           FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = fonts; };
+        };
+
+        # Only what `just serve` needs, for the devcontainer: the default shell
+        # also has FreeCAD and the slicers, which are large.
+        devShells.serve = pkgs.mkShell {
+          packages = [
+            pkgs.just
+            pkgs.sccache
+            rust
+            wasm-bindgen
+          ];
+
+          # Each worktree's container builds the same dependencies, so they
+          # share what they compile.
+          RUSTC_WRAPPER = "sccache";
+
+          WEB_FONTS = web-fonts;
         };
       }
     );

@@ -151,7 +151,7 @@ pub fn Exports() -> Element {
 
     let shown = desk.shown.read();
     let session = desk.session();
-    let server = (desk.engine.server)();
+    let orca = (desk.engine.orca)();
     let mut buttons: Vec<(String, String, String, To)> = Vec::new();
     if let (Some(session), Some(shown)) = (&session, &*shown) {
         let name = &shown.name;
@@ -164,7 +164,7 @@ pub fn Exports() -> Element {
             let uses = session.uses(name).into_iter();
             files.extend(uses.map(|name| (name.clone(), format!("{name}.3mf"))));
         }
-        if server {
+        if orca {
             buttons.extend(files.iter().map(|(label, file)| {
                 let title = format!("Write gen/{project}/{file} and open it");
                 (

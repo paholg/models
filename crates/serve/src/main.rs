@@ -10,7 +10,9 @@
 //!
 //! It only listens on this computer. Another site open in the same browser
 //! could still send requests here, so each request has to name this server as
-//! its host, and one that does something has to come from its own page.
+//! its host, and one that does something has to come from its own page. In a
+//! devcontainer, a proxy passes requests on under a hostname of its own, which
+//! `--host` names.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -35,6 +37,15 @@ struct Args {
     /// The fonts that projects set text in.
     #[arg(long, env = "WEB_FONTS")]
     fonts: PathBuf,
+
+    /// A hostname that a proxy on this computer serves the page under, to
+    /// answer to as well as localhost.
+    #[arg(long, env = "SERVE_HOST")]
+    host: Option<String>,
+
+    /// Where cargo builds to, if not to `target/`.
+    #[arg(long, env = "CARGO_TARGET_DIR")]
+    target_dir: Option<PathBuf>,
 }
 
 type Reply = Response<Box<dyn Read + Send>>;
@@ -72,6 +83,9 @@ struct News {
 struct State {
     args: Args,
     root: PathBuf,
+    target: PathBuf,
+    /// Whether there is an OrcaSlicer to open files in: a devcontainer has none.
+    has_orca: bool,
     news: Mutex<News>,
     changed: Condvar,
     /// The OrcaSlicer that was opened from here last.
@@ -118,14 +132,14 @@ impl State {
     }
 
     fn make(&self, built: &mut Built) -> anyhow::Result<()> {
-        let target = self.root.join("target");
-        compile(&self.root, &target, &[DRAWS, PAGE])?;
+        let target = &self.target;
+        compile(&self.root, target, &[DRAWS, PAGE])?;
         // Cargo leaves what doesn't change as it was.
-        let since = |name| fs::metadata(module(&target, name)).and_then(|m| m.modified());
+        let since = |name| fs::metadata(module(target, name)).and_then(|m| m.modified());
         let (draws, page) = (since(DRAWS)?, since(PAGE)?);
         if built.draws != Some(draws) {
             let number = held(&self.news).build + 1;
-            bind(&target, DRAWS, &self.builds().join(number.to_string()))?;
+            bind(target, DRAWS, &self.builds().join(number.to_string()))?;
             // A page may still be loading the last few builds, but no older
             // one.
             if let Some(stale) = number.checked_sub(4) {
@@ -135,7 +149,7 @@ impl State {
             self.tell(|news| news.build = number);
         }
         if built.page != Some(page) {
-            bind(&target, PAGE, &self.builds().join(PAGE))?;
+            bind(target, PAGE, &self.builds().join(PAGE))?;
             built.page = Some(page);
             self.tell(|news| news.page += 1);
         }
@@ -147,7 +161,7 @@ impl State {
     fn sources(&self) -> BTreeMap<PathBuf, Option<SystemTime>> {
         let mut all = Vec::new();
         for name in [DRAWS, PAGE] {
-            let list = module(&self.root.join("target"), name).with_extension("d");
+            let list = module(&self.target, name).with_extension("d");
             let listed = fs::read_to_string(list).unwrap_or_default();
             all.extend(listed.split_whitespace().skip(1).map(PathBuf::from));
         }
@@ -222,6 +236,7 @@ impl State {
             "page": news.page,
             "building": news.building,
             "error": news.error,
+            "orca": self.has_orca,
         })
     }
 
@@ -329,7 +344,7 @@ impl State {
                 .arg(&archive)
                 .arg("--directory")
                 .arg(&sources))?;
-            let target = self.root.join("target/web-as-of");
+            let target = self.target.join("web-as-of");
             compile(&sources, &target, &[DRAWS])?;
             bind(&target, DRAWS, &to)?;
         }
@@ -337,13 +352,14 @@ impl State {
     }
 
     fn reply(&self, request: &mut Request) -> anyhow::Result<Reply> {
-        let ours = ["localhost", "127.0.0.1"].map(|host| format!("{host}:{}", self.args.port));
+        let local = ["localhost", "127.0.0.1"].map(|host| format!("{host}:{}", self.args.port));
+        let ours: Vec<&String> = local.iter().chain(&self.args.host).collect();
         let header = |name: &'static str| {
             let mut all = request.headers().iter();
             let found = all.find(|header| header.field.equiv(name));
             found.map(|header| header.value.as_str().to_string())
         };
-        if !header("Host").is_some_and(|host| ours.contains(&host)) {
+        if !header("Host").is_some_and(|host| ours.contains(&&host)) {
             return Ok(text(403, "This server answers only to localhost."));
         }
         let url = request.url().to_string();
@@ -357,7 +373,12 @@ impl State {
         let asked = |name: &str| query.get(name).map(String::as_str).unwrap_or_default();
         if *request.method() == Method::Post {
             let origin = header("Origin");
-            if !origin.is_some_and(|origin| ours.iter().any(|o| origin == format!("http://{o}"))) {
+            // A proxy may add the TLS.
+            let from = origin.as_deref().and_then(|origin| {
+                let http = origin.strip_prefix("http://");
+                http.or_else(|| origin.strip_prefix("https://"))
+            });
+            if !from.is_some_and(|from| ours.iter().any(|host| *host == from)) {
                 return Ok(text(403, "Only this server's own page may ask for that."));
             }
             let mut bytes = Vec::new();
@@ -523,6 +544,9 @@ fn main() -> anyhow::Result<()> {
         .context("running git")?;
     ensure!(top.status.success(), "not in a git repo");
     let root = PathBuf::from(String::from_utf8(top.stdout)?.trim());
+    let target = root.join(args.target_dir.as_deref().unwrap_or(Path::new("target")));
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let has_orca = std::env::split_paths(&path).any(|dir| dir.join("orca-slicer").is_file());
     let port = args.port;
     let server = Server::http(("127.0.0.1", port))
         .map_err(|e| anyhow::anyhow!("{e}"))
@@ -530,12 +554,17 @@ fn main() -> anyhow::Result<()> {
     let state = Arc::new(State {
         args,
         root,
+        target,
+        has_orca,
         news: Mutex::default(),
         changed: Condvar::new(),
         orca: Mutex::default(),
         old: Mutex::default(),
     });
     println!("http://localhost:{port}");
+    if let Some(host) = &state.args.host {
+        println!("http://{host}");
+    }
     let watching = state.clone();
     std::thread::spawn(move || watching.watch());
     for mut request in server.incoming_requests() {
