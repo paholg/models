@@ -9,9 +9,10 @@ use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
 use wire::Invalid;
 
 use crate::js;
+use crate::list::{ListEditor, Tuple};
 
 #[derive(Debug, Clone, PartialEq)]
-enum Kind {
+pub enum Kind {
     /// One of these.
     Options(Vec<Value>),
     Switch,
@@ -21,12 +22,42 @@ enum Kind {
         most: Option<f64>,
     },
     Text,
-    /// A list, or something that no simple field holds, as JSON.
+    List(Box<List>),
+    /// Something with fields of its own, as an item of a list.
+    Group(Vec<Entry>),
+    /// Something that no other field holds, as JSON.
     Json,
 }
 
+/// What a list holds.
 #[derive(Debug, Clone, PartialEq)]
-struct Field {
+pub struct List {
+    pub item: Kind,
+    /// How many items it may have.
+    pub least: usize,
+    pub most: Option<usize>,
+    /// What an item is before a person sets it.
+    fresh: Value,
+}
+
+impl List {
+    /// Whether it always has the same number of items.
+    fn is_fixed(&self) -> bool {
+        self.most == Some(self.least)
+    }
+
+    /// An item to add after the last one. Text starts empty, and anything
+    /// else as the last is, which is likelier to be right than a zero.
+    pub fn another(&self, last: Option<&Value>) -> Value {
+        match (&self.item, last) {
+            (Kind::Text, _) | (_, None) => self.fresh.clone(),
+            (_, Some(last)) => last.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Field {
     name: String,
     /// Its name and those of the groups it's in.
     path: Vec<String>,
@@ -36,7 +67,7 @@ struct Field {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-enum Entry {
+pub enum Entry {
     Field(Field),
     Group {
         name: String,
@@ -80,7 +111,7 @@ fn resolved(schema: &Value, root: &Value) -> Value {
     Value::Object(all)
 }
 
-fn kind(schema: &Value) -> Kind {
+fn kind(schema: &Value, root: &Value) -> Kind {
     let options = match (&schema["enum"], &schema["oneOf"]) {
         (Value::Array(options), _) => options.clone(),
         (_, Value::Array(options)) => {
@@ -105,6 +136,20 @@ fn kind(schema: &Value) -> Kind {
             least: schema["minimum"].as_f64(),
             most: schema["maximum"].as_f64(),
         },
+        Some("array") if schema["items"].is_object() => {
+            let item = resolved(&schema["items"], root);
+            let count = |name: &str| schema[name].as_u64().map(|count| count as usize);
+            let kind = kind(&item, root);
+            Kind::List(Box::new(List {
+                least: count("minItems").unwrap_or(0),
+                most: count("maxItems"),
+                fresh: item.get("default").map_or_else(|| kind.fresh(), tidy),
+                item: kind,
+            }))
+        }
+        _ if schema["properties"].is_object() => {
+            Kind::Group(entries(schema, root, &[], &schema["default"]))
+        }
         _ => Kind::Json,
     }
 }
@@ -137,7 +182,7 @@ fn entries(schema: &Value, root: &Value, path: &[String], defaults: &Value) -> V
                 name,
                 path,
                 about,
-                kind: kind(&property),
+                kind: kind(&property, root),
                 default: tidy(default),
             })
         })
@@ -173,10 +218,10 @@ fn set(values: &mut Map<String, Value>, path: &[String], value: Option<Value>) {
     }
 }
 
-impl Field {
+impl Kind {
     /// A value as the field shows it.
     fn shown(&self, value: &Value) -> String {
-        match (&self.kind, value) {
+        match (self, value) {
             (Kind::Json | Kind::Options(_), value) => value.to_string(),
             (_, Value::Null) => String::new(),
             (_, Value::String(text)) => text.clone(),
@@ -186,10 +231,10 @@ impl Field {
 
     /// What a person put in, or what is wrong with it.
     fn read(&self, text: &str) -> Result<Value, String> {
-        match &self.kind {
+        match self {
             Kind::Switch => Ok(json!(text == "true")),
             Kind::Text => Ok(json!(text)),
-            Kind::Options(_) | Kind::Json => {
+            Kind::Options(_) | Kind::Json | Kind::List(_) | Kind::Group(_) => {
                 let value = serde_json::from_str(text).map_err(|e| e.to_string())?;
                 Ok(tidy(&value))
             }
@@ -211,11 +256,52 @@ impl Field {
         }
     }
 
+    /// A value to start from, for one that has no default.
+    fn fresh(&self) -> Value {
+        match self {
+            Kind::Options(options) => options.first().cloned().unwrap_or_default(),
+            Kind::Switch => json!(false),
+            Kind::Number { least, .. } => tidy(&json!(least.unwrap_or(0.0))),
+            Kind::Text => json!(""),
+            Kind::List(list) => vec![list.fresh.clone(); list.least].into(),
+            Kind::Group(entries) => {
+                let mut all = Map::new();
+                fill(entries, &mut all);
+                Value::Object(all)
+            }
+            Kind::Json => Value::Null,
+        }
+    }
+
+    /// Whether it needs more room than there is beside its name.
+    fn is_wide(&self) -> bool {
+        matches!(self, Kind::List(_) | Kind::Group(_))
+    }
+}
+
+/// Sets the fields that have no default, which what reads them needs.
+fn fill(entries: &[Entry], all: &mut Map<String, Value>) {
+    for entry in entries {
+        match entry {
+            Entry::Field(field) if field.default.is_null() => {
+                set(all, &field.path, Some(field.kind.fresh()));
+            }
+            Entry::Field(_) => {}
+            Entry::Group { entries, .. } => fill(entries, all),
+        }
+    }
+}
+
+impl Field {
+    /// Whether it is a color, or a list of them.
     fn is_color(&self) -> bool {
-        let text = self.default.as_str();
-        self.kind == Kind::Text
-            && (self.path.iter().any(|name| name.contains("color"))
-                || text.is_some_and(|text| hex(text).is_some()))
+        let (text, default) = match &self.kind {
+            Kind::List(list) => (list.item == Kind::Text, self.default.get(0)),
+            kind => (*kind == Kind::Text, Some(&self.default)),
+        };
+        let default = default.and_then(Value::as_str);
+        text && (self.path.iter().any(|name| name.contains("color"))
+            || default.is_some_and(|default| hex(default).is_some()))
     }
 }
 
@@ -320,9 +406,9 @@ fn Input(
     });
     let problem = wrong.read().clone().or(refused);
 
-    let commit = {
+    let commit = use_callback({
         let field = field.clone();
-        use_callback(move |value: Value| {
+        move |value: Value| {
             wrong.set(None);
             let mut all = values.peek().as_object().cloned().unwrap_or_default();
             set(
@@ -331,66 +417,47 @@ fn Input(
                 (value != field.default).then_some(value),
             );
             onchange.call(Value::Object(all));
-        })
-    };
-    let put_in = {
-        let field = field.clone();
-        move |event: FormEvent| match field.read(&event.value()) {
-            Ok(value) => commit.call(value),
-            Err(why) => wrong.set(Some(why)),
+        }
+    });
+    let id = format!("{form}-{path}");
+    let color = use_hook(|| field.is_color());
+    let wide = field.kind.is_wide();
+    let default = field.default.clone();
+    let back = format!("Back to {default}");
+    let undo = rsx! {
+        button {
+            r#type: "button",
+            class: "undo",
+            title: "{back}",
+            aria_label: "{back}",
+            onclick: move |_| commit.call(default.clone()),
+            "↺"
         }
     };
-    let id = format!("{form}-{path}");
-    let shown = field.shown(&value);
-    let color = field
-        .is_color()
-        .then(|| hex(&shown).unwrap_or_else(|| "#cccccc".into()));
-    let undo = {
-        let default = field.default.clone();
-        move |_| commit.call(default.clone())
+    let editor = rsx! {
+        Editor {
+            id: "{id}",
+            label: "{field.name}",
+            kind: field.kind.clone(),
+            color,
+            lines: false,
+            value,
+            onchange: commit,
+            onwrong: move |why| wrong.set(Some(why)),
+        }
     };
-    let back = format!("Back to {}", field.default);
     rsx! {
-        div { class: "field", class: if changed { "changed" },
-            label { r#for: "{id}", "{field.name}" }
-            div { class: "inputs",
-                if let Some(color) = color {
-                    input {
-                        r#type: "color",
-                        title: "Pick a color",
-                        value: "{color}",
-                        onchange: move |event| commit.call(json!(event.value())),
-                    }
+        div { class: "field", class: if changed { "changed" }, class: if wide { "wide" },
+            if wide {
+                span { class: "name", "{field.name}" }
+                {undo}
+                {editor}
+            } else {
+                label { class: "name", r#for: "{id}", "{field.name}" }
+                div { class: "inputs",
+                    {editor}
+                    {undo}
                 }
-                match &field.kind {
-                    Kind::Options(options) => rsx! {
-                        select { id: "{id}", value: "{shown}", onchange: put_in,
-                            for option in options {
-                                option { key: "{option}", value: "{option}", selected: *option == value,
-                                    {option.as_str().map_or_else(|| option.to_string(), Into::into)}
-                                }
-                            }
-                        }
-                    },
-                    Kind::Switch => rsx! {
-                        input { id: "{id}", r#type: "checkbox", checked: value == true, onchange: put_in }
-                    },
-                    Kind::Number { whole, least, most } => rsx! {
-                        input {
-                            id: "{id}",
-                            r#type: "number",
-                            step: if *whole { "1" } else { "any" },
-                            min: least.map(|x| x.to_string()),
-                            max: most.map(|x| x.to_string()),
-                            value: "{shown}",
-                            onchange: put_in,
-                        }
-                    },
-                    Kind::Text | Kind::Json => rsx! {
-                        input { id: "{id}", r#type: "text", spellcheck: false, value: "{shown}", onchange: put_in }
-                    },
-                }
-                button { r#type: "button", class: "undo", title: "{back}", aria_label: "{back}", onclick: undo, "↺" }
             }
             if !field.about.is_empty() {
                 div { class: "about", "{field.about}" }
@@ -398,6 +465,100 @@ fn Input(
             if let Some(problem) = problem {
                 div { class: "problem", role: "alert", "{problem}" }
             }
+        }
+    }
+}
+
+/// Edits one value of any kind. `onchange` is given the whole value, and
+/// `onwrong` why what was put in is none.
+#[component]
+pub fn Editor(
+    id: String,
+    label: String,
+    kind: Kind,
+    /// Whether it is a color, or holds colors.
+    color: bool,
+    /// Whether text may have several lines.
+    lines: bool,
+    value: Value,
+    onchange: Callback<Value>,
+    onwrong: Callback<String>,
+) -> Element {
+    let shown = kind.shown(&value);
+    let put_in = {
+        let kind = kind.clone();
+        move |event: FormEvent| match kind.read(&event.value()) {
+            Ok(value) => onchange.call(value),
+            Err(why) => onwrong.call(why),
+        }
+    };
+    match kind {
+        Kind::List(list) if list.is_fixed() => rsx! {
+            Tuple { id, label, list: *list, color, value, onchange, onwrong }
+        },
+        Kind::List(list) => rsx! {
+            ListEditor { id, label, list: *list, color, value, onchange, onwrong }
+        },
+        Kind::Group(entries) => rsx! {
+            Group { id, entries, value, onchange }
+        },
+        Kind::Options(options) => rsx! {
+            select { id: "{id}", aria_label: "{label}", value: "{shown}", onchange: put_in,
+                for option in options {
+                    option { key: "{option}", value: "{option}", selected: option == value,
+                        {option.as_str().map_or_else(|| option.to_string(), Into::into)}
+                    }
+                }
+            }
+        },
+        Kind::Switch => rsx! {
+            input { id: "{id}", aria_label: "{label}", r#type: "checkbox", checked: value == true, onchange: put_in }
+        },
+        Kind::Number { whole, least, most } => rsx! {
+            input {
+                id: "{id}",
+                aria_label: "{label}",
+                r#type: "number",
+                step: if whole { "1" } else { "any" },
+                min: least.map(|x| x.to_string()),
+                max: most.map(|x| x.to_string()),
+                value: "{shown}",
+                onchange: put_in,
+            }
+        },
+        Kind::Text if color => rsx! {
+            input {
+                r#type: "color",
+                title: "Pick a color",
+                value: hex(&shown).unwrap_or_else(|| "#cccccc".into()),
+                onchange: move |event| onchange.call(json!(event.value())),
+            }
+            input { id: "{id}", aria_label: "{label}", r#type: "text", spellcheck: false, value: "{shown}", onchange: put_in }
+        },
+        Kind::Text if lines => rsx! {
+            textarea {
+                id: "{id}",
+                aria_label: "{label}",
+                rows: shown.split('\n').count().to_string(),
+                spellcheck: false,
+                value: "{shown}",
+                onchange: put_in,
+            }
+        },
+        Kind::Text | Kind::Json => rsx! {
+            input { id: "{id}", aria_label: "{label}", r#type: "text", spellcheck: false, value: "{shown}", onchange: put_in }
+        },
+    }
+}
+
+/// The fields of a list's item that has several.
+#[component]
+fn Group(id: String, entries: Vec<Entry>, value: Value, onchange: Callback<Value>) -> Element {
+    let values = use_memo(use_reactive(&value, |value| value));
+    let invalid = use_signal(|| None);
+    rsx! {
+        div { class: "group-editor",
+            Entries { name: id, entries, values, invalid, onchange }
         }
     }
 }
@@ -413,7 +574,9 @@ mod tests {
             "properties": {
                 "stack": {"type": "number", "default": 40.0, "minimum": 12.0},
                 "lid": {"$ref": "#/$defs/Lid", "default": {"overlap": 3.5}},
-                "sleeve": {"type": "array", "default": [66.5, 92.0]},
+                "sleeve": {"type": "array", "default": [66.5, 92.0], "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+                "names": {"type": "array", "default": ["One"], "items": {"type": "string"}},
+                "lids": {"type": "array", "items": {"$ref": "#/$defs/Lid"}},
             },
             "$defs": {"Lid": {"properties": {"overlap": {"type": "number", "description": "How\nfar."}}}},
         })
@@ -446,18 +609,40 @@ mod tests {
     #[test]
     fn whole_numbers_are_shown_without_a_fraction() {
         let stack = field("stack");
-        assert_eq!(stack.shown(&stack.default), "40");
-        assert_eq!(stack.read("40.0").unwrap(), stack.default);
+        assert_eq!(stack.kind.shown(&stack.default), "40");
+        assert_eq!(stack.kind.read("40.0").unwrap(), stack.default);
         let sleeve = field("sleeve");
-        assert_eq!(sleeve.shown(&sleeve.default), "[66.5,92]");
-        assert_eq!(sleeve.read("[66.5, 92.0]").unwrap(), sleeve.default);
+        assert_eq!(sleeve.default.to_string(), "[66.5,92]");
     }
 
     #[test]
     fn what_can_not_be_is_turned_down() {
-        assert!(field("stack").read("11").is_err());
-        assert!(field("stack").read("").is_err());
-        assert!(field("sleeve").read("[66.5,").is_err());
+        assert!(field("stack").kind.read("11").is_err());
+        assert!(field("stack").kind.read("").is_err());
+        assert!(Kind::Json.read("[66.5,").is_err());
+    }
+
+    fn list(path: &str) -> List {
+        match field(path).kind {
+            Kind::List(list) => *list,
+            other => panic!("{path} is {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_list_knows_what_it_holds() {
+        assert!(list("sleeve").is_fixed());
+        assert!(!list("names").is_fixed());
+        assert_eq!(list("names").item, Kind::Text);
+    }
+
+    #[test]
+    fn an_added_item_is_complete() {
+        assert_eq!(list("names").another(Some(&json!("One"))), json!(""));
+        let lids = list("lids");
+        assert_eq!(lids.another(None), json!({"overlap": 0}));
+        let last = json!({"overlap": 7});
+        assert_eq!(lids.another(Some(&last)), last);
     }
 
     #[test]

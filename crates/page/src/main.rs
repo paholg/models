@@ -9,6 +9,7 @@ mod canvas;
 mod engine;
 mod form;
 mod js;
+mod list;
 mod lists;
 mod module;
 mod panels;

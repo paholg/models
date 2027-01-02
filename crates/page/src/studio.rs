@@ -292,7 +292,7 @@ fn use_keys(desk: Desk) {
         let target = event
             .target()
             .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
-        let typing = "input:not([type=checkbox], [type=range]), select";
+        let typing = "input:not([type=checkbox], [type=range]), select, textarea";
         if target.is_some_and(|target| target.matches(typing).unwrap_or(false))
             || event.ctrl_key()
             || event.meta_key()
@@ -328,7 +328,7 @@ fn printer() -> Value {
     json!({
         "properties": {
             "toolheads": {"type": "integer", "minimum": 1, "default": 4, "description": "How many filaments it prints at once."},
-            "bed": {"type": "array", "default": [270, 270, 270], "description": "What it can print, in mm: x, y and z."},
+            "bed": {"type": "array", "items": {"type": "number", "minimum": 1}, "minItems": 3, "maxItems": 3, "default": [270, 270, 270], "description": "What it can print, in mm: x, y and z."},
             "nozzle": {"type": "number", "minimum": 0.1, "default": 0.4, "description": "Its nozzles’ diameter, in mm."},
         },
     })

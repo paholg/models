@@ -41,8 +41,8 @@ p { margin: 4px 0; }
 .quiet { color: var(--quiet); }
 .problem { color: var(--bad); }
 .problem:empty { display: none; }
-input, select, button { font: inherit; color: inherit; }
-select, input[type='text'], input[type='number'] {
+input, select, textarea, button { font: inherit; color: inherit; }
+select, textarea, input[type='text'], input[type='number'] {
   background: var(--back); border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; min-width: 0;
 }
 #show { width: 100%; }
@@ -73,13 +73,33 @@ fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 10px; 
 legend { font-weight: 600; padding: 0 4px; }
 .field { margin-bottom: 9px; display: grid; grid-template-columns: 1fr 132px; gap: 2px 8px; align-items: center; }
 .field .inputs { display: flex; gap: 4px; align-items: center; }
-.field .inputs input:not([type='color'], [type='checkbox']), .field select { flex: 1; width: 0; }
+.field .inputs input:not([type='color'], [type='checkbox']), .field select, .field textarea { flex: 1; width: 0; }
 .field input[type='color'] { width: 26px; height: 26px; padding: 1px; border: 1px solid var(--line); border-radius: 4px; background: none; }
 .field .about, .field .problem { grid-column: 1 / -1; font-size: 12px; }
 .field .about { color: var(--quiet); }
 .field .undo { visibility: hidden; padding: 2px 5px; }
 .field.changed .undo { visibility: visible; }
-.field.changed label { font-weight: 600; color: var(--pick); }
+.field.changed > .name { font-weight: 600; color: var(--pick); }
+/* A list, or a few numbers, goes under its name rather than beside it. */
+.field.wide { grid-template-columns: 1fr auto; }
+.tuple, .list-editor, .group-editor { grid-column: 1 / -1; min-width: 0; }
+.tuple { display: flex; gap: 4px; }
+.tuple .inputs { flex: 1; min-width: 0; }
+.list-editor { display: grid; gap: 4px; }
+.list-editor ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.list-editor li { display: flex; gap: 4px; align-items: center; background: var(--panel); border-radius: 4px; }
+.list-editor li > .inputs, .group-editor { flex: 1; min-width: 0; }
+.list-editor textarea { resize: none; field-sizing: content; }
+.list-editor svg { display: block; pointer-events: none; }
+.list-editor .handle, .list-editor .remove { border: 0; background: none; padding: 5px; color: var(--quiet); }
+.list-editor .handle { cursor: grab; touch-action: none; }
+.list-editor .handle:hover { color: var(--text); }
+.list-editor .remove:hover:not(:disabled) { color: var(--bad); }
+.list-editor .add { justify-self: start; padding: 2px 12px; }
+.dragging { user-select: none; }
+.dragging li { transition: transform 0.12s; }
+.dragging li.dragged { transition: none; position: relative; z-index: 1; box-shadow: 0 2px 10px rgb(0 0 0 / 0.25); }
+.dragged .handle { cursor: grabbing; }
 #exported { white-space: pre-wrap; }
 #exports, #compare { display: flex; flex-wrap: wrap; gap: 4px; }
 #section-tools { display: grid; gap: 6px; }
